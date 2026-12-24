@@ -4,7 +4,9 @@ import pytest
 from conftest import FakeSource, make_notice
 from fastapi.testclient import TestClient
 
+from recompete.ai import drafting, providers
 from recompete.api.app import create_app
+from recompete.matching import rules
 from recompete.sources import SourceError
 
 
@@ -53,3 +55,57 @@ def test_other_sites_are_refused(client):
     headers = {"sec-fetch-site": "cross-site"}
     assert client.post("/api/sync/fake", headers=headers).status_code == 403
     assert client.get("/api/status", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_saving_a_profile_scores_what_is_already_here(client):
+    client.post("/api/sync/fake")
+    finish(client)
+    assert client.get("/api/profile").json() is None
+    draft = {"name": "Harbor", "keywords": ["network support"], "naics": ["541512"]}
+    assert client.post("/api/profile/preview", json=draft).json()["notices"]["good"] == 1
+    assert client.get("/api/profile").json() is None  # a preview saves nothing
+    assert client.put("/api/profile", json=draft).json()["name"] == "Harbor"
+    [match] = client.get("/api/notices?fit=2&sort=fit").json()["items"]
+    assert match["reasons"]["title"] == ["network support"]
+    assert client.get("/api/overview").json()["open"] == 1
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"name": "Empty"}, "Add at least one keyword or industry code."),
+        ({"naics": ["999999"]}, "999999 isn't a known industry code."),
+    ],
+)
+def test_profile_problems_are_explained(client, body, message):
+    answer = client.put("/api/profile", json=body)
+    assert (answer.status_code, answer.json()["detail"]) == (422, message)
+
+
+def test_unreadable_documents_are_explained(client):
+    answer = client.post("/api/profile/read-document?name=a.pdf", content=b"not a pdf")
+    assert answer.status_code == 422
+    assert "PDF" in answer.json()["detail"]
+
+
+def test_a_sync_matches_new_records_to_the_profile(client):
+    client.put("/api/profile", json={"keywords": ["network support"]})
+    client.post("/api/sync/fake")
+    finish(client)
+    for _ in range(200):
+        if client.get("/api/notices?fit=2").json()["total"]:
+            return
+        time.sleep(0.02)
+    raise AssertionError("the new notice was never matched")
+
+
+def test_local_drafts_take_industry_codes_from_real_records(client, monkeypatch):
+    model = providers.Model("ollama:tiny", "tiny", True, 1000)
+    drafted = {"profile": {"keywords": ["network support"], "naics": ["111110"]}}
+    monkeypatch.setattr(providers, "find", lambda _: model)
+    monkeypatch.setattr(drafting, "draft", lambda *_: drafted)
+    monkeypatch.setattr(rules, "preview", lambda *_: {"suggested_naics": ["541512"]})
+    body = {"text": "x" * 300, "model": "ollama:tiny"}
+    answer = client.post("/api/profile/draft", json=body).json()
+    assert answer["profile"]["naics"] == ["541512"]
+    assert answer["codes_from_records"]

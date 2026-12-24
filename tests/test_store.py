@@ -82,8 +82,9 @@ def test_open_means_you_can_still_bid(load, con):
             make_notice("early", kind="early", deadline_utc=""),
         ]
     )
-    assert notices(con) == ["fake-live"]
+    assert notices(con, stage="open") == ["fake-live"]
     assert notices(con, stage="early") == ["fake-early"]
+    assert set(notices(con)) == {"fake-live", "fake-early"}
     assert notices(con, due_within=5) == []
 
 

@@ -2,13 +2,51 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { type Facets, get, type Notice, type NoticeRow, type Page } from "../lib/api";
 import {
-  daysUntil, dueLabel, formatDate, formatDeadline, money, tidyName, tidyTitle,
+  daysUntil, dueLabel, formatDate, formatDeadline, money, shortDate, tidyName, tidyTitle,
 } from "../lib/format";
+import { useIndustries } from "../lib/profile";
 import { SECTORS } from "../lib/sectors";
 import { apiParams, useUrl } from "../lib/url";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
-import { Facts, Split } from "../ui/Split";
-import { Stub } from "../ui/Stub";
+import { Fit, WhyItFits } from "../ui/Fit";
+import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
+import { Show, useShow } from "../ui/Show";
+
+export const dueTone = (days: number) => (days <= 3 ? "soon" : days <= 10 ? "near" : "");
+
+const setAside = (n: NoticeRow | Notice) =>
+  n.set_aside
+    .replace(/ \(FAR.*?\)/, "")
+    .replace("Small Business Set Aside - Total", "Small business")
+    .replace("Small Business Set Aside - Partial", "Partly small business")
+    .replace("Service-Disabled Veteran-Owned Small Business (SDVOSB)", "Service-disabled veteran")
+    .replace("SBA Certified Women-Owned Small Business (WOSB) Program", "Women-owned")
+    .replace("Historically Underutilized Business (HUBZone)", "HUBZone")
+    .replace(/ Set-Aside$/, "");
+
+const Due = ({ notice: n }: { notice: NoticeRow | Notice }) => {
+  if (!n.deadline) return <When date="No date" note={n.kind === "early" ? "Early notice" : ""} />;
+  const days = daysUntil(n.deadline);
+  return <When date={shortDate(n.deadline)} note={dueLabel(days)} tone={days < 0 ? "" : dueTone(days)} />;
+};
+
+const FIT: Column<NoticeRow> = { label: "Fit", width: "104px", cell: (n) => <Fit level={n.level} /> };
+const COLUMNS: Column<NoticeRow>[] = [
+  {
+    label: "Opportunity",
+    width: "minmax(0, 1fr)",
+    cell: (n) => (
+      <span className="what">
+        <span className="title">{tidyTitle(n.title)}</span>
+        <small>{tidyName(n.subagency || n.agency)}</small>
+      </span>
+    ),
+  },
+  { label: "Notice", width: "150px", cell: (n) => n.type_label },
+  { label: "Set aside for", width: "170px", cell: (n) => setAside(n) || <span className="quiet">{n.kind === "open" ? "Anyone" : "Not stated"}</span> },
+  { label: "Place", width: "150px", cell: (n) => place(n) || <span className="quiet">Not stated</span> },
+  { label: "Due", width: "112px", end: true, cell: (n) => <Due notice={n} /> },
+];
 
 const place = (n: { city: string; state: string; country: string }) =>
   [tidyName(n.city), n.state, n.country === "USA" ? "" : n.country].filter(Boolean).join(", ");
@@ -24,7 +62,11 @@ const FIELD_NAMES: Record<string, string> = {
 
 export function Notices({ facets }: { facets?: Facets }) {
   const { params, update } = useUrl();
-  const query = apiParams(params);
+  const { fit, hasProfile } = useShow();
+  const query = apiParams(params, "show");
+  if (fit) query.set("fit", String(fit));
+  const sort = params.get("sort") ?? (fit ? "fit" : "deadline");
+  query.set("sort", sort);
   const list = useQuery({
     queryKey: ["notices", query.toString()],
     queryFn: () => get<Page<NoticeRow>>("/api/notices", query),
@@ -35,22 +77,27 @@ export function Notices({ facets }: { facets?: Facets }) {
     [update],
   );
   const search = useCallback((q: string) => update({ q, page: null, id: null }, true), [update]);
-  const stage = params.get("stage") ?? "open";
+  const stage = params.get("stage") ?? "live";
 
   return (
     <>
+      <div className="pagehead listing">
+        <h1>Opportunities</h1>
+        <Show />
+      </div>
       <div className="filters">
         <SearchBox value={params.get("q") ?? ""} label="Search notices" onChange={search} />
         <PickOne
           name="Stage"
           value={stage}
           options={[
+            ["live", "Open and early"],
             ["open", "Open for bids"],
             ["early", "Early notices"],
             ["award", "Awarded"],
             ["all", "All stages"],
           ]}
-          onChange={(v) => filter({ stage: v === "open" ? null : v, due_within: null })}
+          onChange={(v) => filter({ stage: v === "live" ? null : v, due_within: null })}
         />
         <PickMany
           name="Agency"
@@ -77,7 +124,7 @@ export function Notices({ facets }: { facets?: Facets }) {
           selected={params.getAll("state")}
           onChange={(state) => filter({ state })}
         />
-        {stage === "open" && (
+        {(stage === "open" || stage === "live") && (
           <PickOne
             name="Deadline"
             value={params.get("due_within") ?? ""}
@@ -91,7 +138,7 @@ export function Notices({ facets }: { facets?: Facets }) {
           />
         )}
       </div>
-      <Split
+      <Records
         items={list.data?.items}
         total={list.data?.total ?? 0}
         pageSize={list.data?.page_size ?? 50}
@@ -102,47 +149,46 @@ export function Notices({ facets }: { facets?: Facets }) {
         sort={
           <PickOne
             name="Sort"
-            value={params.get("sort") ?? "deadline"}
+            value={sort}
             options={[
+              ...(fit ? ([["fit", "Best fit"]] as [string, string][]) : []),
               ["deadline", "Soonest deadline"],
               ["newest", "Newest first"],
             ]}
-            onChange={(v) => filter({ sort: v === "deadline" ? null : v })}
+            onChange={(v) => filter({ sort: v === (fit ? "fit" : "deadline") ? null : v })}
           />
         }
         empty={
           <div className="message">
             <h2>No notices match</h2>
             <p>
-              Remove a filter to see more.
+              {hasProfile && fit
+                ? "Remove a filter, or choose “Include possible” above to see looser matches."
+                : "Remove a filter to see more."}
               {params.has("state") && " Most notices don’t state a place, so the state filter hides them."}
             </p>
-            <button type="button" className="button" onClick={() => (window.location.href = "/")}>
+            <button type="button" className="button" onClick={() => (window.location.href = "/opportunities")}>
               Clear filters
             </button>
           </div>
         }
-        row={(n) => <Row notice={n} />}
+        columns={fit ? [FIT, ...COLUMNS] : COLUMNS}
+        compact={(n) => <Compact notice={n} />}
         detail={(id) => <Detail id={id} />}
       />
     </>
   );
 }
 
-function Row({ notice: n }: { notice: NoticeRow }) {
-  const days = n.deadline ? daysUntil(n.deadline) : null;
+function Compact({ notice: n }: { notice: NoticeRow }) {
   return (
     <>
-      <Stub date={n.deadline} soon={3} near={10} />
-      <span className="body">
+      <span className="what">
         <span className="title">{tidyTitle(n.title)}</span>
-        <span className="line">{tidyName(n.subagency || n.agency)}</span>
-        <span className="line quiet">
-          {days !== null && <span>{dueLabel(days)}</span>}
-          {n.set_aside && <span className="tag">{n.set_aside.replace(/ \(FAR.*?\)/, "")}</span>}
-          {place(n) && <span>{place(n)}</span>}
-        </span>
+        <small>{tidyName(n.subagency || n.agency)}</small>
+        {n.level && <Fit level={n.level} />}
       </span>
+      <Due notice={n} />
     </>
   );
 }
@@ -153,99 +199,112 @@ function Detail({ id }: { id: string }) {
     queryKey: ["notice", id],
     queryFn: () => get<Notice>(`/api/notices/${encodeURIComponent(id)}`),
   });
-  if (error) {
-    return (
-      <div className="message" role="alert">
-        <h2>This notice didn’t load</h2>
-        <p>{error.message}</p>
-        <button type="button" className="button" onClick={() => refetch()}>
-          Try again
-        </button>
-      </div>
-    );
-  }
+  const { data: industries } = useIndustries();
+  if (error) return <LoadProblem what="This notice" error={error} onRetry={() => refetch()} />;
   if (!n) return <div className="message">Loading</div>;
   return (
     <article>
-      <h1>{tidyTitle(n.title)}</h1>
-      <p className="lede">{tidyName(n.agency)}</p>
-      <a className="button primary" href={n.url} target="_blank" rel="noreferrer">
-        Open on SAM.gov
-      </a>
+      <div className="heading">
+        <h1>{tidyTitle(n.title)}</h1>
+        <p className="quiet">{tidyName(n.agency)}</p>
+      </div>
       <Facts
+        className="key"
         items={[
-          ["Deadline", n.deadline && `${formatDeadline(n.deadline)}`],
-          ["Notice type", n.type_label],
-          ["Set-aside", n.set_aside || (n.kind === "open" ? "None stated" : "")],
-          ["Solicitation", n.solicitation],
-          ["Posted", formatDate(n.posted)],
+          ["Due", <Due key="due" notice={n} />],
+          ["Set aside for", setAside(n) || (n.kind === "open" ? "Anyone can bid" : "Not stated")],
           ["Place of work", place(n) || "Not stated"],
-          ["Buying office", [n.subagency, n.office].filter(Boolean).map(tidyName).join(", ")],
-          ["Industry code", n.naics],
-          ["Product or service code", n.psc],
-          ["Awarded to", n.awardee],
-          ["Award value", n.award_amount ? money(n.award_amount) : ""],
-          [
-            "Contact",
-            (n.contact_name || n.contact_email) && (
-              <>
-                {n.contact_name}
-                {n.contact_email && (
-                  <>
-                    {" "}
-                    <a href={`mailto:${n.contact_email}`}>{n.contact_email}</a>
-                  </>
-                )}{" "}
-                {n.contact_phone}
-              </>
-            ),
-          ],
+          ["Notice", n.type_label],
         ]}
       />
-      {n.changes.length > 0 && (
-        <section>
-          <h2>Changes since you first downloaded it</h2>
-          <ul className="history">
-            {n.changes.map((c, i) => (
-              <li key={i}>
-                <strong>{FIELD_NAMES[c.field] ?? c.field}</strong>{" "}
-                {c.field === "description" ? (
-                  "was rewritten"
-                ) : (
-                  <>
-                    changed from {(c.field === "deadline" ? formatDeadline(c.old) : c.old) || "blank"} to{" "}
-                    {(c.field === "deadline" ? formatDeadline(c.new) : c.new) || "blank"}
-                  </>
-                )}{" "}
-                <span className="quiet">{formatDate(c.at)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <section>
-        <h2>Description</h2>
-        {n.description ? (
-          <p className="prose">{n.description}</p>
-        ) : (
-          <p className="quiet">The agency didn’t include a description. Check the attachments on SAM.gov.</p>
+      <WhyItFits level={n.level} reasons={n.reasons} source="title" />
+      <div className="actions">
+        <a className="button primary" href={n.url} target="_blank" rel="noreferrer">
+          Open on SAM.gov
+        </a>
+        {n.contact_email && (
+          <a className="button" href={`mailto:${n.contact_email}`}>
+            Email the contact
+          </a>
         )}
-      </section>
-      {n.versions.length > 0 && (
-        <section>
-          <h2>Other notices for this solicitation</h2>
-          <ul className="history">
-            {n.versions.map((v) => (
-              <li key={v.id}>
-                <button type="button" className="link" onClick={() => update({ id: v.id })}>
-                  {v.type_label}
-                </button>{" "}
-                <span className="quiet">posted {formatDate(v.posted)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      </div>
+      <div className="reading-columns">
+        <div className="reading-main">
+          {n.changes.length > 0 && (
+            <section>
+              <h2>Changes since you first downloaded it</h2>
+              <ul className="history">
+                {n.changes.map((c, i) => (
+                  <li key={i}>
+                    <strong>{FIELD_NAMES[c.field] ?? c.field}</strong>{" "}
+                    {c.field === "description" ? (
+                      "was rewritten"
+                    ) : (
+                      <>
+                        changed from {(c.field === "deadline" ? formatDeadline(c.old) : c.old) || "blank"} to{" "}
+                        {(c.field === "deadline" ? formatDeadline(c.new) : c.new) || "blank"}
+                      </>
+                    )}{" "}
+                    <span className="quiet">{formatDate(c.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section>
+            <h2>Description</h2>
+            {n.description ? (
+              <p className="prose">{n.description}</p>
+            ) : (
+              <p className="quiet">
+                The agency didn’t include a description. Check the attachments on SAM.gov.
+              </p>
+            )}
+          </section>
+        </div>
+        <aside>
+          <h2>Details</h2>
+          <Facts
+            items={[
+              ["Exact deadline", n.deadline && formatDeadline(n.deadline)],
+              ["Posted", formatDate(n.posted)],
+              ["Solicitation", n.solicitation],
+              ["Buying office", [n.subagency, n.office].filter(Boolean).map(tidyName).join(", ")],
+              ["Industry", n.naics && `${industries?.[n.naics] ?? "Industry"} (${n.naics})`],
+              ["Service code", n.psc],
+              ["Awarded to", n.awardee],
+              ["Award value", n.award_amount ? money(n.award_amount) : ""],
+              [
+                "Contact",
+                (n.contact_name || n.contact_email || n.contact_phone) && (
+                  <>
+                    {[n.contact_name, n.contact_email, n.contact_phone].filter(Boolean).map((line) => (
+                      <span className="contact" key={line}>
+                        {line}
+                      </span>
+                    ))}
+                  </>
+                ),
+              ],
+            ]}
+          />
+          {n.versions.length > 0 && (
+            <>
+              <h2>Earlier and related notices</h2>
+              <ul className="history">
+                {n.versions.map((v) => (
+                  <li key={v.id}>
+                    <button type="button" className="link" onClick={() => update({ id: v.id })}>
+                      {v.type_label}
+                    </button>{" "}
+                    <span className="quiet">{formatDate(v.posted)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </aside>
+      </div>
     </article>
   );
 }

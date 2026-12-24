@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  calm,
   daysUntil, dueLabel, endLabel, formatDeadline, monthEnd, tidyName, tidyTitle,
 } from "./format";
 
@@ -40,4 +41,17 @@ test("titles lose their code prefix, never everything", () => {
 
 test("month ends account for leap years", () => {
   expect(monthEnd("2028-02")).toBe("2028-02-29");
+});
+
+test("contract descriptions lose their capitals but keep abbreviations", () => {
+  expect(calm("HELP DESK FOR THE IT OFFICE. NASA HQ")).toBe("Help desk for the IT office. NASA HQ");
+  expect(calm("PROGRAM SUPPORT (ITCPSS)")).toBe("Program support (ITCPSS)");
+  expect(calm("Already mixed Case")).toBe("Already mixed Case");
+});
+
+test("agency acronyms and company endings survive tidying", () => {
+  expect(tidyName("NATIONAL GEOSPATIAL-INTELLIGENCE AGENCY (NGA)")).toBe(
+    "National Geospatial-Intelligence Agency (NGA)",
+  );
+  expect(tidyName("ACME SYSTEMS, LLC.")).toBe("Acme Systems, LLC");
 });

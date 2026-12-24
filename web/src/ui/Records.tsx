@@ -1,13 +1,29 @@
-import { type MouseEvent, type ReactNode, useEffect, useRef } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { number } from "../lib/format";
 import { navigate, useUrl } from "../lib/url";
 
-interface Item {
-  id: string;
+const phone = window.matchMedia("(max-width: 860px)");
+const useNarrow = () =>
+  useSyncExternalStore(
+    (changed) => {
+      phone.addEventListener("change", changed);
+      return () => phone.removeEventListener("change", changed);
+    },
+    () => phone.matches,
+  );
+
+export interface Column<T> {
+  label: string;
+  width: string; // a CSS grid track
+  end?: boolean; // numbers and dates line up on the right
+  cell: (item: T) => ReactNode;
 }
 
-/** A list with the selected item open beside it, or on top of it on a phone. */
-export function Split<T extends Item>(props: {
+/**
+ * A full-width table. Opening a record narrows it to a list and gives the room
+ * to the record. On a phone it is always a list, and the record covers it.
+ */
+export function Records<T extends { id: string }>(props: {
   items: T[] | undefined;
   total: number;
   pageSize: number;
@@ -17,22 +33,26 @@ export function Split<T extends Item>(props: {
   noun: [one: string, many: string];
   sort: ReactNode;
   empty: ReactNode;
-  row: (item: T) => ReactNode;
+  columns: Column<T>[];
+  compact: (item: T) => ReactNode;
   detail: (id: string) => ReactNode;
 }) {
   const { path, params, update } = useUrl();
   const selected = params.get("id");
-  const page = Number(params.get("page")) || 1;
-  const pages = Math.max(1, Math.ceil(props.total / props.pageSize));
   const list = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
+  const narrow = useNarrow() || Boolean(selected);
+  const page = Number(params.get("page")) || 1;
+  const pages = Math.max(1, Math.ceil(props.total / props.pageSize));
   const { items } = props;
+  const tracks = { gridTemplateColumns: props.columns.map((c) => c.width).join(" ") };
 
   const href = (id: string) => {
     const next = new URLSearchParams(params);
     next.set("id", id);
     return `${path}?${next}`;
   };
+  const rowOf = (id: string) => list.current?.querySelector(`[data-id="${CSS.escape(id)}"]`);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -49,13 +69,22 @@ export function Split<T extends Item>(props: {
       const at = items.findIndex((i) => i.id === selected);
       const next = items[at < 0 ? 0 : Math.min(items.length - 1, Math.max(0, at + step))];
       update({ id: next.id }, true);
-      list.current?.querySelector(`[data-id="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: "nearest" });
+      rowOf(next.id)?.scrollIntoView({ block: "nearest" });
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [items, selected, update]);
 
-  useEffect(() => {
+  // Rows change height when the table becomes a list, so find the place again.
+  const last = useRef(selected);
+  useLayoutEffect(() => {
+    // Keep keyboard focus on the row that is open when moving with j and k.
+    const row = selected ? rowOf(selected) : null;
+    if (row && list.current?.contains(document.activeElement)) (row as HTMLElement).focus({ preventScroll: true });
+    const opened = Boolean(selected) !== Boolean(last.current);
+    const id = selected ?? last.current;
+    if (opened && id) rowOf(id)?.scrollIntoView({ block: "center" });
+    last.current = selected;
     pane.current?.scrollTo(0, 0);
   }, [selected]);
 
@@ -64,14 +93,13 @@ export function Split<T extends Item>(props: {
     e.preventDefault();
     navigate(href(id), Boolean(selected));
   };
-
   const turn = (to: number) => {
     update({ page: to > 1 ? String(to) : null, id: null });
     list.current?.scrollTo(0, 0);
   };
 
   return (
-    <div className={selected ? "split open" : "split"}>
+    <div className={selected ? "records open" : "records"}>
       <div className="list" ref={list}>
         <div className="listhead">
           <p role="status">
@@ -85,6 +113,15 @@ export function Split<T extends Item>(props: {
           </p>
           {props.sort}
         </div>
+        {!narrow && Boolean(items?.length) && (
+          <div className="cells heads" style={tracks} aria-hidden="true">
+            {props.columns.map((c) => (
+              <span key={c.label} className={c.end ? "end" : undefined}>
+                {c.label}
+              </span>
+            ))}
+          </div>
+        )}
         {props.error ? (
           <div className="message" role="alert">
             <h2>This list didn’t load</h2>
@@ -100,23 +137,24 @@ export function Split<T extends Item>(props: {
             {items?.map((item) => (
               <li key={item.id}>
                 <a
-                  className="row"
+                  className={narrow ? "row compact" : "row cells"}
+                  style={narrow ? undefined : tracks}
                   href={href(item.id)}
                   data-id={item.id}
                   aria-current={item.id === selected || undefined}
                   onClick={(e) => open(e, item.id)}
                 >
-                  {props.row(item)}
+                  {narrow
+                    ? props.compact(item)
+                    : props.columns.map((c) => (
+                        <span key={c.label} className={c.end ? "end" : undefined}>
+                          {c.cell(item)}
+                        </span>
+                      ))}
                 </a>
               </li>
             ))}
-            {!items &&
-              Array.from({ length: 8 }, (_, i) => (
-                <li key={i} className="row ghost" aria-hidden="true">
-                  <span className="stub" />
-                  <span />
-                </li>
-              ))}
+            {!items && Array.from({ length: 10 }, (_, i) => <li key={i} className="row ghost" aria-hidden="true" />)}
           </ul>
         )}
         {pages > 1 && !props.error && (
@@ -133,32 +171,23 @@ export function Split<T extends Item>(props: {
           </nav>
         )}
       </div>
-      <section className="detail" ref={pane} aria-label="Details">
-        {selected ? (
-          <>
-            <div className="closebar">
-              <button type="button" className="button" onClick={() => update({ id: null })}>
-                Close
-              </button>
-            </div>
-            {props.detail(selected)}
-          </>
-        ) : (
-          <div className="message">
-            <p>Choose one from the list to read it here.</p>
-            <p className="quiet">
-              <kbd>j</kbd> and <kbd>k</kbd> move through the list. <kbd>/</kbd> jumps to search.
-            </p>
+      {selected && (
+        <section className="detail" ref={pane} aria-label="Details">
+          <div className="closebar">
+            <button type="button" className="button" onClick={() => update({ id: null })}>
+              Close
+            </button>
           </div>
-        )}
-      </section>
+          {props.detail(selected)}
+        </section>
+      )}
     </div>
   );
 }
 
-export function Facts(props: { items: [label: string, value: ReactNode][] }) {
+export function Facts(props: { items: [label: string, value: ReactNode][]; className?: string }) {
   return (
-    <dl className="facts">
+    <dl className={props.className ?? "facts"}>
       {props.items
         .filter(([, value]) => value)
         .map(([label, value]) => (
@@ -168,5 +197,27 @@ export function Facts(props: { items: [label: string, value: ReactNode][] }) {
           </div>
         ))}
     </dl>
+  );
+}
+
+/** A date and how far off it is. Only close dates get a color. */
+export function When(props: { date: string; note: string; tone?: "" | "near" | "soon" }) {
+  return (
+    <span className={`when ${props.tone ?? ""}`}>
+      <span>{props.date}</span>
+      <small>{props.note}</small>
+    </span>
+  );
+}
+
+export function LoadProblem(props: { what: string; error: Error; onRetry: () => void }) {
+  return (
+    <div className="message" role="alert">
+      <h2>{props.what} didn’t load</h2>
+      <p>{props.error.message}</p>
+      <button type="button" className="button" onClick={props.onRetry}>
+        Try again
+      </button>
+    </div>
   );
 }

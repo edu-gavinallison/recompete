@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 export function Menu(props: {
   label: ReactNode;
   className?: string;
-  align?: "start" | "end";
   title: string;
   children: ReactNode;
 }) {
@@ -45,7 +44,7 @@ export function Menu(props: {
         {props.label}
       </button>
       {open && (
-        <div id={id} className={`panel ${props.align ?? "start"}`} role="group" aria-label={props.title}>
+        <div id={id} className="popover" role="group" aria-label={props.title}>
           {props.children}
         </div>
       )}

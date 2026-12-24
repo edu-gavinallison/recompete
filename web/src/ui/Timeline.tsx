@@ -2,14 +2,15 @@ import { useState } from "react";
 import type { Month } from "../lib/api";
 import { money, monthLabel, number } from "../lib/format";
 
-const HEIGHT = 96;
 
 /** Contracts ending each month. Pressing a month filters the list to it. */
 export function Timeline(props: {
   months: Month[];
   selected: string | null;
   onSelect: (month: string | null) => void;
+  height?: number;
 }) {
+  const height = props.height ?? 64;
   const [hover, setHover] = useState<string | null>(null);
   const now = new Date();
   const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -53,8 +54,8 @@ export function Timeline(props: {
               onBlur={() => setHover(null)}
               onClick={() => props.onSelect(m.month === props.selected ? null : m.month)}
             >
-              <span className="track" style={{ height: HEIGHT }}>
-                <span className="fill" style={{ height: Math.max(3, (m.count / peak) * HEIGHT) }} />
+              <span className="track" style={{ height }}>
+                <span className="fill" style={{ height: Math.max(3, (m.count / peak) * height) }} />
               </span>
               <span className="tick">{monthLabel(m.month)}</span>
               <span className="tick year">{m.month === current ? "Now" : newYear ? year : "\u00a0"}</span>

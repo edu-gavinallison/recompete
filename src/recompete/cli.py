@@ -9,6 +9,7 @@ import webbrowser
 from pathlib import Path
 
 from recompete import __version__
+from recompete.matching import rules
 from recompete.sources import SOURCES, SourceError
 from recompete.store import db
 
@@ -36,6 +37,9 @@ def _sync(path: Path, keys: list[str]) -> int:
             f"\r\033[K  {r.total:,} records: {r.added:,} new, "
             f"{r.changed:,} changed, {r.removed:,} no longer listed"
         )
+    con = db.connect(path)
+    rules.refresh(con)
+    con.close()
     return 1 if failed else 0
 
 

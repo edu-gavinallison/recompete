@@ -13,10 +13,11 @@ export function daysUntil(value: string, today = new Date()): number {
 
 const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
 
-/** Days up to two months out, then months. */
+/** Days up to two months out, months up to two years, then years. */
 export function span(days: number): string {
   const n = Math.abs(days);
-  return n < 60 ? count(n, "day") : count(Math.round(n / 30.4), "month");
+  if (n < 60) return count(n, "day");
+  return n < 730 ? count(Math.round(n / 30.4), "month") : count(Math.floor(n / 365), "year");
 }
 
 export function dueLabel(days: number): string {
@@ -30,6 +31,17 @@ export function endLabel(days: number): string {
   if (days < 0) return `Ended ${span(days)} ago`;
   if (days === 0) return "Ends today";
   return `Ends in ${span(days)}`;
+}
+
+/** "Jan 9", with the year only when it isn't this one. */
+export function shortDate(value: string, today = new Date()): string {
+  if (!value) return "";
+  const date = localDate(value);
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() !== today.getFullYear() && { year: "numeric" }),
+  });
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
@@ -73,7 +85,7 @@ const SMALL = new Set(["of", "the", "and", "for", "in", "on", "to", "at", "by"])
 const ABBREVIATIONS = new Set([
   "US", "USA", "U.S.", "DLA", "NASA", "GSA", "VA", "FEMA", "NAVSUP", "NAVFAC", "NAVSEA", "NAVAIR",
   "FBI", "TSA", "FAA", "NIH", "CDC", "IRS", "LLC", "LLP", "LP", "BPA", "II", "III", "IV", "JV", "IT",
-  "PBS", "FAS", "USAID", "DHS", "HHS", "DOD", "SAIC", "IBM", "KBR", "CACI",
+  "PBS", "FAS", "AFB", "BLM", "JSSC", "ITOSS", "USCG", "USDA", "NOAA", "NGA", "USAID", "DHS", "HHS", "DOD", "SAIC", "IBM", "KBR", "CACI",
 ]);
 
 /** Agencies publish names in capitals: "HOMELAND SECURITY, DEPARTMENT OF". */
@@ -83,13 +95,30 @@ export function tidyName(name: string): string {
   return flipped
     .replace(/^DEPT\b/, "DEPARTMENT")
     .split(/(\s+|[/(),-])/)
-    .map((word, i) => {
+    .map((word, i, parts) => {
+      if (word === "LLC." || word === "INC.") return word === "LLC." ? "LLC" : "Inc.";
+      if (parts[i - 1] === "(" && parts[i + 1] === ")") return word; // "(NGA)" is always an acronym
       if (ABBREVIATIONS.has(word) || /\d/.test(word)) return word;
       const lower = word.toLowerCase();
       if (i > 0 && SMALL.has(lower)) return lower;
       return lower.charAt(0).toUpperCase() + lower.slice(1);
     })
     .join("");
+}
+
+/** Contract descriptions are published in capitals. Sentence case is easier to read. */
+export function calm(text: string): string {
+  if (!text || text !== text.toUpperCase()) return text;
+  let start = true;
+  return text.replace(/[A-Z0-9][A-Z0-9.&'’]*/g, (word, at: number) => {
+    const bare = word.replace(/\W+$/, "");
+    const bracketed = text[at - 1] === "(" && text[at + word.length] === ")" && bare.length < 9;
+    const keep = bracketed || ABBREVIATIONS.has(bare) || /\d|&/.test(bare) || (bare.length > 1 && !/[AEIOUY]/.test(bare));
+    const lower = word.toLowerCase();
+    const shown = keep ? word : start ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower;
+    start = word.endsWith(".");
+    return shown;
+  });
 }
 
 /** Many titles start with their product code: "Z1--Elevator repair". */

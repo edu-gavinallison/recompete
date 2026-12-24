@@ -92,3 +92,16 @@ AFTER UPDATE OF description, incumbent, award_id, agency, subagency, funding_age
   VALUES (new.rowid, new.description, new.incumbent, new.award_id, new.agency, new.subagency,
     new.funding_agency, new.funding_subagency, new.naics_label, new.psc_label);
 END;
+
+-- One row: what the user's company does, as JSON.
+CREATE TABLE IF NOT EXISTS profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  data TEXT NOT NULL, updated TEXT NOT NULL
+);
+-- How each record fits that profile. Rebuilt whenever the profile or data changes.
+CREATE TABLE IF NOT EXISTS matches (
+  record_id TEXT PRIMARY KEY,
+  level INTEGER NOT NULL,  -- 3 strong, 2 good, 1 possible
+  hits INTEGER NOT NULL,
+  reasons TEXT NOT NULL
+) WITHOUT ROWID;

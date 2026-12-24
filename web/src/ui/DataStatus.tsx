@@ -20,18 +20,18 @@ export function useSync() {
   });
 }
 
-/** Reload the lists whenever a source finishes updating. */
+/** Reload the lists once a source has finished updating and matching. */
 export function useRefreshAfterSync() {
   const client = useQueryClient();
   const { data } = useStatus();
-  const finished = data?.sources.map((s) => s.last_run?.finished ?? "").join();
-  const before = useRef(finished);
+  const state = data?.sources.map((s) => (s.progress ? "busy" : (s.last_run?.finished ?? ""))).join();
+  const before = useRef(state);
   useEffect(() => {
-    if (before.current !== undefined && before.current !== finished) {
+    if (before.current !== undefined && before.current !== state) {
       client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "status" });
     }
-    before.current = finished;
-  }, [client, finished]);
+    before.current = state;
+  }, [client, state]);
 }
 
 export function SourceList({ sources }: { sources: SourceStatus[] }) {
@@ -76,11 +76,11 @@ export function DataStatus() {
     : failed
       ? "Update failed"
       : times.length
-        ? <><span className="wide">Updated </span>{ago(times[0])}</>
+        ? `Updated ${ago(times[0])}`
         : "No data yet";
 
   return (
-    <Menu title="Data" align="end" label={label} className={failed && !busy ? "status bad" : "status"}>
+    <Menu title="Data" label={label} className={failed && !busy ? "status bad" : "status"}>
       <SourceList sources={sources} />
       <button
         type="button"

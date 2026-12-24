@@ -1,0 +1,433 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type Draft, type Levels, type Preview, type Profile, send } from "../lib/api";
+import { number } from "../lib/format";
+import { link } from "../lib/links";
+import { STATES, STATUSES, statusLabel, useIndustries } from "../lib/profile";
+import { PickMany } from "../ui/Filters";
+
+function useDelayed<T>(value: T, wait: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), wait);
+    return () => clearTimeout(timer);
+  }, [value, wait]);
+  return settled;
+}
+
+export function CompanyForm(props: {
+  saved: Profile | null;
+  initial: Profile;
+  draft: Draft | null;
+  onStartOver: () => void;
+  onSaved: () => void;
+}) {
+  const client = useQueryClient();
+  const { data: industries } = useIndustries();
+  const [p, setP] = useState<Profile>(props.initial);
+  const set = (changes: Partial<Profile>) => setP({ ...p, ...changes });
+  const settled = useDelayed(p, 350);
+  const usable = p.keywords.length > 0 || p.naics.length > 0;
+
+  const preview = useQuery({
+    queryKey: ["preview", settled],
+    queryFn: () => send<Preview>("POST", "/api/profile/preview", settled),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  const save = useMutation({
+    mutationFn: () => send<Profile>("PUT", "/api/profile", p),
+    onSuccess: (saved) => {
+      client.setQueryData(["profile"], saved);
+      client.invalidateQueries({
+        predicate: (q) => ["overview", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
+      });
+      props.onSaved();
+    },
+  });
+  const pick = (from: Profile) => JSON.stringify(Object.keys(props.initial).filter((k) => k !== "updated").map((k) => from[k as keyof Profile]));
+  const changed = !props.saved || pick(p) !== pick(props.saved);
+
+  useEffect(() => {
+    if (!changed) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed]);
+
+  const counts = preview.data?.keywords ?? {};
+  const suggested = (preview.data?.suggested_naics ?? []).filter((c) => !p.naics.includes(c));
+
+  return (
+    <div className="page company">
+      <div className="pagehead">
+        <h1>Company</h1>
+        <button type="button" className="button" onClick={props.onStartOver}>
+          Read a website or document
+        </button>
+      </div>
+
+      <div className="form">
+        {props.draft && <Evidence draft={props.draft} />}
+
+        <Group title="About">
+          <label className="field">
+            <span>Company name</span>
+            <input className="input" value={p.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>What it does</span>
+            <textarea
+              className="input"
+              rows={3}
+              maxLength={2000}
+              value={p.summary}
+              onChange={(e) => set({ summary: e.target.value })}
+            />
+          </label>
+        </Group>
+
+        <Group
+          title="Work you would bid on"
+          note="Short phrases a buyer would put in a title. The number is how many titles use each one."
+        >
+          <Words
+            label="Add a phrase"
+            values={p.keywords}
+            count={(k) => counts[k]}
+            onChange={(keywords) => set({ keywords })}
+          />
+          <div className="field">
+            <span>Leave out titles that mention</span>
+            <Words label="Add a phrase to leave out" values={p.exclude} onChange={(exclude) => set({ exclude })} />
+          </div>
+        </Group>
+
+        <Group title="Industries" note="Agencies tag each notice with one industry code. A shorter code covers everything under it.">
+          <Industries codes={p.naics} names={industries ?? {}} onChange={(naics) => set({ naics })} />
+          {suggested.length > 0 && p.keywords.length > 0 && (
+            <div className="field">
+              <span>Often used with your phrases</span>
+              <ul className="codes">
+                {suggested.map((code) => (
+                  <li key={code}>
+                    <span className="code">{code}</span>
+                    <span>{industries?.[code] ?? "Unknown code"}</span>
+                    <button
+                      type="button"
+                      className="link"
+                      aria-label={`Add ${industries?.[code] ?? code}`}
+                      onClick={() => set({ naics: [...p.naics, code] })}
+                    >
+                      Add
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Group>
+
+        <Group
+          title="Who can bid"
+          note={
+            p.statuses.length
+              ? "Contracts reserved for other kinds of business are left out."
+              : "Nothing chosen, so contracts reserved for any kind of business are shown."
+          }
+        >
+          <div className="checks">
+            {STATUSES.map(([id, label]) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={p.statuses.includes(id)}
+                  onChange={(e) =>
+                    set({
+                      statuses: !e.target.checked
+                        ? p.statuses.filter((s) => s !== id)
+                        : id === "large"
+                          ? ["large"]
+                          : [...p.statuses.filter((s) => s !== "large"), id],
+                    })
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </Group>
+
+        <Group title="Place and size">
+          <div className="field">
+            <span>States where you work</span>
+            <PickMany
+              name="Any state"
+              choices={STATES}
+              selected={p.states}
+              onChange={(states) => set({ states })}
+            />
+            <small>Notices that don’t say where the work is still show, because most leave it out.</small>
+          </div>
+          <div className="pair">
+            <Dollars label="Smallest contract" value={p.min_value} onChange={(min_value) => set({ min_value })} />
+            <Dollars label="Largest contract" value={p.max_value} onChange={(max_value) => set({ max_value })} />
+          </div>
+          <p className="quiet fine">Size applies to recompetes. Open notices rarely state a value.</p>
+        </Group>
+      </div>
+
+      <aside className="panel finds">
+        <div className="panelhead">
+          <h2>What this finds</h2>
+        </div>
+        {usable && preview.data ? (
+          <div className={preview.isPlaceholderData ? "stale" : undefined}>
+            <Found label="Open and early notices" levels={preview.data.notices} />
+            <Found label="Contracts coming up for bid" levels={preview.data.contracts} />
+          </div>
+        ) : preview.error ? (
+          <p className="problem pad">{preview.error.message}</p>
+        ) : usable ? (
+          <p className="quiet pad">Counting</p>
+        ) : (
+          <p className="quiet pad">Add a phrase or an industry to see what fits.</p>
+        )}
+        <details className="pad">
+          <summary>How fit is decided</summary>
+          <p>
+            <strong>Strong:</strong> your words in the title, and your industry.
+          </p>
+          <p>
+            <strong>Good:</strong> your words in the title, or your industry plus your words in the text.
+          </p>
+          <p>
+            <strong>Possible:</strong> your industry only, or several of your words in the text of a record with no
+            industry.
+          </p>
+        </details>
+        <div className="savebar">
+          <button
+            type="button"
+            className="button primary"
+            disabled={!usable || !changed || save.isPending}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? "Saving" : "Save and match"}
+          </button>
+          {save.error ? (
+            <p className="problem" role="alert">
+              {save.error.message}
+            </p>
+          ) : !changed ? (
+            <p role="status">
+              Saved. <a {...link("/")}>See what fits</a>
+            </p>
+          ) : (
+            <p className="quiet">{usable ? "Not saved yet" : ""}</p>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function Group(props: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <section className="panel group">
+      <div>
+        <h2>{props.title}</h2>
+        {props.note && <p className="quiet">{props.note}</p>}
+      </div>
+      <div className="fields">{props.children}</div>
+    </section>
+  );
+}
+
+function Found({ label, levels }: { label: string; levels: Levels }) {
+  return (
+    <div className="found">
+      <p>
+        <strong>{number(levels.strong + levels.good)}</strong> {label.toLowerCase()}
+      </p>
+      <small>
+        {number(levels.strong)} strong, {number(levels.good)} good, plus {number(levels.possible)} possible
+      </small>
+    </div>
+  );
+}
+
+function Words(props: {
+  label: string;
+  values: string[];
+  count?: (value: string) => number | undefined;
+  onChange: (values: string[]) => void;
+}) {
+  const [text, setText] = useState("");
+  const add = () => {
+    const known = new Set(props.values.map((v) => v.toLowerCase()));
+    const fresh = text
+      .split(/[,;\n]/)
+      .map((v) => v.trim())
+      .filter((v) => v.length > 1 && !known.has(v.toLowerCase()) && known.add(v.toLowerCase()));
+    if (fresh.length) props.onChange([...props.values, ...fresh].slice(0, 60));
+    setText("");
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      add();
+    }
+  };
+  return (
+    <div className="words">
+      {props.values.length > 0 && (
+        <ul>
+          {props.values.map((v) => {
+            const n = props.count?.(v);
+            return (
+              <li key={v}>
+                {v}
+                {n !== undefined && <span className={n ? "count" : "count none"}>{number(n)}</span>}
+                <button
+                  type="button"
+                  aria-label={`Remove ${v}`}
+                  onClick={() => props.onChange(props.values.filter((o) => o !== v))}
+                >
+                  <svg viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M2.5 2.5l7 7m0-7l-7 7" />
+                  </svg>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <input
+        className="input"
+        value={text}
+        placeholder={props.label}
+        aria-label={props.label}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={key}
+        onBlur={add}
+      />
+    </div>
+  );
+}
+
+function Industries(props: { codes: string[]; names: Record<string, string>; onChange: (codes: string[]) => void }) {
+  const [text, setText] = useState("");
+  const find = text.trim().toLowerCase();
+  const found =
+    find.length > 1
+      ? Object.entries(props.names)
+          .filter(
+            ([code, name]) =>
+              !props.codes.includes(code) && (code.startsWith(find) || name.toLowerCase().includes(find)),
+          )
+          .slice(0, 8)
+      : [];
+  return (
+    <div className="industries">
+      <ul className="codes">
+        {props.codes.map((code) => (
+          <li key={code}>
+            <span className="code">{code}</span>
+            <span>{props.names[code] ?? "Unknown code"}</span>
+            <button
+              type="button"
+              className="link"
+              aria-label={`Remove ${props.names[code] ?? code}`}
+              onClick={() => props.onChange(props.codes.filter((c) => c !== code))}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <input
+        className="input"
+        type="search"
+        value={text}
+        placeholder="Find an industry by name or code"
+        aria-label="Find an industry by name or code"
+        onChange={(e) => setText(e.target.value)}
+      />
+      {found.length > 0 && (
+        <ul className="codes results">
+          {found.map(([code, name]) => (
+            <li key={code}>
+              <button
+                type="button"
+                onClick={() => {
+                  props.onChange([...props.codes, code]);
+                  setText("");
+                }}
+              >
+                <span className="code">{code}</span>
+                <span>{name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {find.length > 1 && !found.length && <p className="quiet">No industry matches “{text}”.</p>}
+    </div>
+  );
+}
+
+function Dollars(props: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+  const [text, setText] = useState(props.value === null ? "" : number(props.value));
+  return (
+    <label className="field">
+      <span>{props.label}</span>
+      <span className="dollars">
+        <input
+          className="input"
+          inputMode="numeric"
+          placeholder="Any"
+          value={text}
+          onChange={(e) => {
+            const digits = e.target.value.replace(/\D/g, "").slice(0, 12);
+            setText(digits ? number(Number(digits)) : "");
+            props.onChange(digits ? Number(digits) : null);
+          }}
+        />
+      </span>
+    </label>
+  );
+}
+
+/** What the AI based the draft on, so it can be checked before saving. */
+function Evidence({ draft }: { draft: Draft }) {
+  return (
+    <section className="panel evidence">
+      <div className="panelhead">
+        <h2>Check this draft</h2>
+      </div>
+      <p className="pad">
+        Each service comes with the sentence it was based on. Change anything below that isn’t right, then save.
+        {draft.codes_from_records &&
+          " The industry codes are the ones agencies most often use for these phrases."}
+        {draft.unproven.length > 0 &&
+          ` ${draft.unproven.length} suggested ${draft.unproven.length === 1 ? "service was" : "services were"} dropped because nothing in the source backed them up.`}
+        {draft.clipped && " The source was long, so only the first part was read."}
+      </p>
+      <ul>
+        {draft.services.map((s) => (
+          <li key={s.name}>
+            <strong>{s.name}</strong>
+            <q>{s.quote}</q>
+          </li>
+        ))}
+        {draft.certifications.map((c) => (
+          <li key={c.status}>
+            <strong>{statusLabel(c.status)}</strong>
+            <q>{c.quote}</q>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

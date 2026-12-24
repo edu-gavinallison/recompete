@@ -1,14 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import type { MouseEvent } from "react";
 import { type Facets, get } from "./lib/api";
-import { navigate, useUrl } from "./lib/url";
+import { link } from "./lib/links";
+import { useProfile } from "./lib/profile";
+import { useUrl } from "./lib/url";
 import { Contracts } from "./screens/Contracts";
 import { Notices } from "./screens/Notices";
+import { Overview } from "./screens/Overview";
+import { Company } from "./screens/Company";
 import { DataStatus, SourceList, useRefreshAfterSync, useStatus, useSync } from "./ui/DataStatus";
 
-const TABS = [
-  { path: "/", label: "Open now" },
+const PAGES = [
+  { path: "/", label: "Overview" },
+  { path: "/opportunities", label: "Opportunities" },
   { path: "/recompetes", label: "Recompetes" },
+  { path: "/company", label: "Company" },
 ];
 
 function Welcome() {
@@ -17,12 +22,12 @@ function Welcome() {
   const sources = data?.sources ?? [];
   const busy = sources.some((s) => s.progress);
   return (
-    <main className="welcome">
-      <h1>See the contract before the bid notice</h1>
+    <div className="page welcome">
+      <h1>Download the public data to begin</h1>
       <p>
-        Recompete downloads two public datasets to this computer: every active notice on SAM.gov, and the
-        larger federal service contracts that end within the next year. Notices take a minute or two. Contracts
-        take 10 minutes or more, and you can browse while they arrive.
+        Recompete keeps its own copy on this computer: every active notice on SAM.gov, and the larger federal
+        service contracts that end within the next year. Notices take a minute or two. Contracts take 10
+        minutes or more, and you can use the app while they arrive.
       </p>
       <SourceList sources={sources} />
       <button
@@ -34,7 +39,7 @@ function Welcome() {
         {busy ? "Downloading" : "Download the data"}
       </button>
       {sync.error && <p className="problem">{sync.error.message}</p>}
-    </main>
+    </div>
   );
 }
 
@@ -42,43 +47,40 @@ export function App() {
   const { path } = useUrl();
   useRefreshAfterSync();
   const status = useStatus();
+  const profile = useProfile();
   const facets = useQuery({ queryKey: ["facets"], queryFn: () => get<Facets>("/api/facets") });
-  const active = path === "/recompetes" ? "/recompetes" : "/";
-  const go = (e: MouseEvent, to: string) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-    e.preventDefault();
-    navigate(to);
-  };
+  const active = PAGES.find((p) => p.path === path)?.path ?? "/";
   const noData = facets.data && !facets.data.notice_agencies.length && !facets.data.contract_agencies.length;
 
   return (
     <div className="app">
-      <header>
-        <a className="brand" href="/" onClick={(e) => go(e, "/")}>
+      <header className="side">
+        <a className="brand" {...link("/")}>
           Recompete
         </a>
         <nav aria-label="Main">
-          {TABS.map((t) => (
-            <a
-              key={t.path}
-              href={t.path}
-              aria-current={active === t.path ? "page" : undefined}
-              onClick={(e) => go(e, t.path)}
-            >
-              {t.label}
+          {PAGES.map((p) => (
+            <a key={p.path} {...link(p.path)} aria-current={active === p.path ? "page" : undefined}>
+              {p.label}
             </a>
           ))}
         </nav>
         <DataStatus />
       </header>
-      {noData ? (
-        <Welcome />
-      ) : (
-        <main key={active}>
-          {status.error && <p className="banner">{status.error.message}</p>}
-          {active === "/recompetes" ? <Contracts facets={facets.data} /> : <Notices facets={facets.data} />}
-        </main>
-      )}
+      <main key={active}>
+        {status.error && <p className="banner">{status.error.message}</p>}
+        {noData ? (
+          <Welcome />
+        ) : profile.isPending ? null : active === "/opportunities" ? (
+          <Notices facets={facets.data} />
+        ) : active === "/recompetes" ? (
+          <Contracts facets={facets.data} />
+        ) : active === "/company" ? (
+          <Company />
+        ) : (
+          <Overview />
+        )}
+      </main>
     </div>
   );
 }

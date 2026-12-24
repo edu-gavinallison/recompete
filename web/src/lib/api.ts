@@ -19,7 +19,15 @@ export interface SourceStatus {
   } | null;
 }
 
-export interface NoticeRow {
+export type Level = 1 | 2 | 3;
+
+/** Why a record fits the profile. Empty when it doesn't, or there is no profile. */
+export interface Fit {
+  level: Level | null;
+  reasons: { title: string[]; text: string[]; industry: string } | null;
+}
+
+export interface NoticeRow extends Fit {
   id: string;
   title: string;
   kind: "open" | "early" | "award" | "other";
@@ -54,7 +62,7 @@ export interface Notice extends Omit<NoticeRow, "excerpt"> {
   versions: { id: string; title: string; type_label: string; posted: string; deadline: string }[];
 }
 
-export interface ContractRow {
+export interface ContractRow extends Fit {
   id: string;
   award_id: string;
   incumbent: string;
@@ -107,6 +115,74 @@ export interface Month {
   amount: number | null;
 }
 
+export interface Overview {
+  open: number;
+  open_strong: number;
+  open_new: number;
+  due_soon: number;
+  early: number;
+  recompetes: { count: number; amount: number | null };
+  closing: NoticeRow[];
+  best: NoticeRow[];
+  months: Month[];
+  agencies: { value: string; count: number; amount: number | null }[];
+}
+
+export interface Profile {
+  name: string;
+  summary: string;
+  keywords: string[];
+  exclude: string[];
+  naics: string[];
+  statuses: string[];
+  states: string[];
+  min_value: number | null;
+  max_value: number | null;
+}
+
+export interface Levels {
+  strong: number;
+  good: number;
+  possible: number;
+}
+
+export interface Preview {
+  notices: Levels;
+  contracts: Levels;
+  keywords: Record<string, number>;
+  suggested_naics: string[];
+}
+
+export interface Reading {
+  text: string;
+  read: string[];
+  title: string;
+}
+
+export interface Draft {
+  profile: Profile;
+  services: { name: string; quote: string; keywords: string[] }[];
+  certifications: { status: string; quote: string }[];
+  unproven: string[];
+  clipped: boolean;
+  codes_from_records: boolean;
+}
+
+export interface Model {
+  id: string;
+  label: string;
+  local: boolean;
+  max_chars: number;
+  input_price: number;
+  output_price: number;
+}
+
+export interface Models {
+  models: Model[];
+  claude: boolean;
+  ollama: boolean;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -125,5 +201,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const get = <T>(path: string, params?: URLSearchParams) =>
   request<T>(params?.size ? `${path}?${params}` : path);
+
+export const send = <T>(method: "POST" | "PUT", path: string, body: unknown) =>
+  request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+export const readDocument = (file: File) =>
+  request<Reading>(`/api/profile/read-document?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
 
 export const startSync = (key: string) => request(`/api/sync/${key}`, { method: "POST" });
