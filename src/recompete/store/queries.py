@@ -1,0 +1,259 @@
+"""Read-only queries behind the web API."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+
+PAGE_SIZE = 50
+
+NOTICE_LIST = (
+    "id, source, title, kind, type_label, url, posted, deadline, deadline_utc, solicitation, "
+    "agency, subagency, office, set_aside_code, set_aside, naics, psc, state, city, country, "
+    "first_seen, changed_at, substr(description, 1, 280) AS excerpt"
+)
+CONTRACT_LIST = (
+    "id, source, award_id, incumbent, url, start_date, end_date, amount, "
+    "agency, subagency, funding_agency, funding_subagency, naics, naics_label, psc, psc_label, "
+    "state, award_type, last_modified, substr(description, 1, 280) AS excerpt"
+)
+
+
+def match_expression(text: str) -> str:
+    """Turn what someone typed into a safe full-text query.
+
+    Quoted phrases stay together, and the last word matches as a prefix so
+    results keep up with typing.
+    """
+    terms = []
+    for phrase, word in re.findall(r'"([^"]+)"|(\S+)', text):
+        tokens = re.findall(r"\w+", phrase or word)
+        if tokens:
+            terms.append('"' + " ".join(tokens) + '"')
+    if terms and not text.rstrip().endswith('"'):
+        terms[-1] += "*"
+    return " ".join(terms)
+
+
+@dataclass
+class Where:
+    parts: list[str] = field(default_factory=list)
+    args: list = field(default_factory=list)
+
+    def add(self, sql: str, *args) -> None:
+        self.parts.append(sql)
+        self.args += args
+
+    def any_of(self, column: str, values: list[str]) -> None:
+        if values:
+            self.add(f"{column} IN ({', '.join('?' * len(values))})", *values)
+
+    def codes(self, column: str, prefixes: list[str]) -> None:
+        """Industry codes nest, so 54 covers 541511."""
+        clean = [p for p in prefixes if p.isalnum()]
+        if clean:
+            likes = " OR ".join(f"{column} LIKE ?" for _ in clean)
+            self.add(f"({likes})", *(f"{p}%" for p in clean))
+
+    def search(self, table: str, text: str) -> bool:
+        expression = match_expression(text)
+        if expression:
+            self.add(
+                f"{table}.rowid IN (SELECT rowid FROM {table}_fts WHERE {table}_fts MATCH ?)",
+                expression,
+            )
+        return bool(expression)
+
+    @property
+    def sql(self) -> str:
+        return " AND ".join(self.parts) or "1"
+
+
+def _page(con, table, columns, where: Where, order: str, page: int) -> dict:
+    total = con.execute(f"SELECT count(*) FROM {table} WHERE {where.sql}", where.args).fetchone()[0]
+    rows = con.execute(
+        f"SELECT {columns} FROM {table} WHERE {where.sql} ORDER BY {order} LIMIT ? OFFSET ?",
+        [*where.args, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+    )
+    return {"total": total, "page": page, "page_size": PAGE_SIZE, "items": [dict(r) for r in rows]}
+
+
+def _utc(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass
+class NoticeFilter:
+    q: str = ""
+    stage: str = "open"  # open, early, award, all
+    agency: list[str] = field(default_factory=list)
+    state: list[str] = field(default_factory=list)
+    set_aside: list[str] = field(default_factory=list)
+    naics: list[str] = field(default_factory=list)
+    due_within: int | None = None  # days
+    posted_within: int | None = None  # days
+
+
+def notice_where(f: NoticeFilter) -> Where:
+    where = Where()
+    where.add("active = 1 AND latest = 1")
+    current = datetime.now(UTC)
+    if f.stage == "open":
+        where.add("kind = 'open' AND deadline_utc >= ?", _utc(current))
+    elif f.stage == "early":
+        where.add("kind = 'early' AND (deadline_utc = '' OR deadline_utc >= ?)", _utc(current))
+    elif f.stage == "award":
+        where.add("kind = 'award'")
+    if f.due_within is not None:
+        where.add(
+            "deadline_utc BETWEEN ? AND ?",
+            _utc(current),
+            _utc(current + timedelta(days=f.due_within)),
+        )
+    if f.posted_within is not None:
+        where.add("posted >= ?", (date.today() - timedelta(days=f.posted_within)).isoformat())
+    where.any_of("agency", f.agency)
+    where.any_of("state", f.state)
+    where.any_of("set_aside_code", f.set_aside)
+    where.codes("naics", f.naics)
+    where.search("notices", f.q)
+    return where
+
+
+def list_notices(con: sqlite3.Connection, f: NoticeFilter, sort: str, page: int) -> dict:
+    order = {
+        "deadline": "deadline_utc = '', deadline_utc, rowid",
+        "newest": "posted DESC, rowid",
+    }[sort]
+    return _page(con, "notices", NOTICE_LIST, notice_where(f), order, page)
+
+
+def get_notice(con: sqlite3.Connection, notice_id: str) -> dict | None:
+    row = con.execute("SELECT * FROM notices WHERE id = ?", (notice_id,)).fetchone()
+    if row is None:
+        return None
+    notice = {k: row[k] for k in row.keys() if k not in ("rowid", "last_run")}  # noqa: SIM118
+    notice["changes"] = [
+        dict(r)
+        for r in con.execute(
+            "SELECT at, field, old, new FROM notice_changes WHERE notice_id = ? ORDER BY at DESC",
+            (notice_id,),
+        )
+    ]
+    notice["versions"] = []
+    if row["solicitation"]:
+        notice["versions"] = [
+            dict(r)
+            for r in con.execute(
+                "SELECT id, title, type_label, posted, deadline, url FROM notices "
+                "WHERE solicitation = ? AND agency = ? AND subagency = ? AND id != ? "
+                "ORDER BY posted DESC LIMIT 50",
+                (row["solicitation"], row["agency"], row["subagency"], notice_id),
+            )
+        ]
+    return notice
+
+
+@dataclass
+class ContractFilter:
+    q: str = ""
+    agency: list[str] = field(default_factory=list)  # awarding or funding
+    state: list[str] = field(default_factory=list)
+    naics: list[str] = field(default_factory=list)
+    min_amount: float | None = None
+    max_amount: float | None = None
+    ends_from: date | None = None
+    ends_to: date | None = None
+
+
+def contract_where(f: ContractFilter) -> Where:
+    where = Where()
+    if f.agency:
+        marks = ", ".join("?" * len(f.agency))
+        # One agency often buys on behalf of another, so check who pays as well.
+        where.add(f"(agency IN ({marks}) OR funding_agency IN ({marks}))", *f.agency, *f.agency)
+    where.any_of("state", f.state)
+    where.codes("naics", f.naics)
+    if f.min_amount is not None:
+        where.add("amount >= ?", f.min_amount)
+    if f.max_amount is not None:
+        where.add("amount < ?", f.max_amount)
+    if f.ends_from:
+        where.add("end_date >= ?", f.ends_from.isoformat())
+    if f.ends_to:
+        where.add("end_date <= ?", f.ends_to.isoformat())
+    where.search("contracts", f.q)
+    return where
+
+
+def list_contracts(con: sqlite3.Connection, f: ContractFilter, sort: str, page: int) -> dict:
+    order = {"ending": "end_date, amount DESC, rowid", "value": "amount DESC, rowid"}[sort]
+    return _page(con, "contracts", CONTRACT_LIST, contract_where(f), order, page)
+
+
+def contract_timeline(con: sqlite3.Connection, f: ContractFilter) -> list[dict]:
+    """Contracts ending per month. Ignores the end-date filter, which it helps you choose."""
+    f = ContractFilter(**{**f.__dict__, "ends_from": None, "ends_to": None})
+    where = contract_where(f)
+    rows = con.execute(
+        "SELECT substr(end_date, 1, 7) AS month, count(*) AS count, sum(amount) AS amount "
+        f"FROM contracts WHERE {where.sql} GROUP BY month ORDER BY month",
+        where.args,
+    )
+    return [dict(r) for r in rows]
+
+
+def get_contract(con: sqlite3.Connection, contract_id: str) -> dict | None:
+    row = con.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
+    if row is None:
+        return None
+    return {k: row[k] for k in row.keys() if k not in ("rowid", "last_run")}  # noqa: SIM118
+
+
+def facets(con: sqlite3.Connection) -> dict:
+    """Choices for the filter menus, most common first."""
+
+    def top(sql: str) -> list[dict]:
+        return [dict(r) for r in con.execute(sql)]
+
+    live = "active = 1 AND latest = 1"
+    return {
+        "notice_agencies": top(
+            f"SELECT agency AS value, count(*) AS count FROM notices WHERE {live} AND agency != '' "
+            "GROUP BY agency ORDER BY count DESC"
+        ),
+        "notice_states": top(
+            f"SELECT state AS value, count(*) AS count FROM notices WHERE {live} "
+            "AND length(state) = 2 AND country IN ('USA', '') GROUP BY state ORDER BY state"
+        ),
+        "set_asides": top(
+            "SELECT set_aside_code AS value, max(set_aside) AS label, count(*) AS count "
+            f"FROM notices WHERE {live} AND set_aside_code != '' "
+            "GROUP BY set_aside_code ORDER BY count DESC"
+        ),
+        "contract_agencies": top(
+            "SELECT agency AS value, count(*) AS count FROM (SELECT agency FROM contracts "
+            "UNION ALL SELECT funding_agency FROM contracts WHERE funding_agency != agency) "
+            "WHERE agency != '' GROUP BY agency ORDER BY count DESC"
+        ),
+        "contract_states": top(
+            "SELECT state AS value, count(*) AS count FROM contracts WHERE state != '' "
+            "GROUP BY state ORDER BY state"
+        ),
+    }
+
+
+def last_runs(con: sqlite3.Connection) -> dict[str, dict]:
+    """The latest run for each source, plus when it last succeeded."""
+    runs = {}
+    for row in con.execute(
+        "SELECT * FROM sync_runs WHERE id IN (SELECT max(id) FROM sync_runs GROUP BY source)"
+    ):
+        runs[row["source"]] = dict(row)
+    for row in con.execute(
+        "SELECT source, max(finished) AS at FROM sync_runs WHERE status = 'done' GROUP BY source"
+    ):
+        runs[row["source"]]["last_success"] = row["at"]
+    return runs
