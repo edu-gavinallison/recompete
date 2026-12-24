@@ -12,3 +12,4 @@ src/recompete/web_dist/
 .env*
 *.log
 .claude/
+*.tsbuildinfo
