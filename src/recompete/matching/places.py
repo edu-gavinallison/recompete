@@ -1,4 +1,4 @@
-"""Finds the US states a title names, for notices that leave the place of work blank."""
+"""Finds where the work is, for notices that leave the place blank. Most do."""
 
 from __future__ import annotations
 
@@ -31,6 +31,30 @@ _AFTER_COMMA = re.compile(r", ([A-Z]{2})\b")
 _AFTER_IN = re.compile(r"\bin (?:[A-Z][a-z]+ )?([A-Z]{2})\b")  # "in NH", "in Northern MA"
 _AT_END = re.compile(r"\s([A-Z]{2})[.)]?\s*$")
 
+# After words like these, the text says where the work is.
+_CUE = re.compile(
+    r"(?:places?|locations?) of (?:contract )?(?:performance|work|service)"
+    r"|(?:performance|project|work|service|job) (?:location|site)s?\b",
+    re.IGNORECASE,
+)
+_FACILITY = re.compile(r"\b([A-Z]{2})\d{3}\b")  # Army Reserve sites, such as MO015
+_ZIP = re.compile(r"\b([A-Z]{2})[ .,]+\d{5}\b")
+_CITY = re.compile(r"\b[A-Z][a-z]+\.?, ([A-Z]{2})\b")
+
+ABROAD = "abroad"
+# Left out: Georgia, Jordan, Chad and others that are also states, people or food.
+_COUNTRY = re.compile(
+    r"\b(?:Afghanistan|Australia|Austria|Bahrain|Belgium|Brazil|Bulgaria|Cambodia|Canada|Colombia|"
+    r"Croatia|Cuba|Cyprus|Denmark|Diego Garcia|Djibouti|Egypt|Estonia|Ethiopia|Finland|France|"
+    r"Germany|Ghana|Greece|Greenland|Guatemala|Haiti|Honduras|Hungary|Iceland|India|Indonesia|"
+    r"Iraq|Israel|Italy|Japan|Kazakhstan|Kenya|Kosovo|Kuwait|Latvia|Lithuania|Malaysia|Mongolia|"
+    r"Morocco|Nepal|Netherlands|Nigeria|Norway|Okinawa|Oman|Pakistan|Panama|Paraguay|Philippines|"
+    r"Poland|Portugal|Qatar|Romania|Saudi Arabia|Senegal|Singapore|Slovakia|South Korea|Spain|"
+    r"Sweden|Switzerland|Tanzania|Thailand|Tunisia|Uganda|Ukraine|United Arab Emirates|"
+    r"United Kingdom|Uzbekistan|Vietnam|Zambia)\b(?! City)",
+    re.IGNORECASE,
+)
+
 
 def named_states(title: str) -> set[str]:
     found = {NAMES[name.lower()] for name in _NAME.findall(title)}
@@ -44,3 +68,27 @@ def named_states(title: str) -> set[str]:
     }
     found |= {code for code in _AT_END.findall(title) if code in CODES - UNCLEAR}
     return found
+
+
+def _abroad(text: str) -> set[str]:
+    return {ABROAD} if _COUNTRY.search(text) else set()
+
+
+def stated_places(title: str, description: str) -> set[str]:
+    """States the notice gives as the place of work, and ABROAD for another country.
+
+    Where agencies also filled in the place, these agree about 97% of the time.
+    """
+    found = named_states(title) | {c for c in _FACILITY.findall(title) if c in CODES}
+    found |= _abroad(title)
+    for cue in _CUE.finditer(description):
+        after = description[cue.end() : cue.end() + 160]
+        found |= named_states(after) | {c for c in _ZIP.findall(after) if c in CODES}
+        found |= _abroad(after)
+    return found
+
+
+def mentioned_states(description: str) -> set[str]:
+    """Every state in the text. Some are only addresses, so this is weaker evidence."""
+    codes = {*_CITY.findall(description), *_ZIP.findall(description)} & CODES
+    return codes | {NAMES[name.lower()] for name in _NAME.findall(description)}

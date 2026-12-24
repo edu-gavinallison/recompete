@@ -24,7 +24,7 @@ export type Level = 1 | 2 | 3;
 /** Why a record fits the profile. Empty when it doesn't, or there is no profile. */
 export interface Fit {
   level: Level | null;
-  reasons: { title: string[]; text: string[]; industry: string } | null;
+  reasons: { title: string[]; text: string[]; industry: string; place?: string } | null;
 }
 
 /** Why a notice and a contract are linked. */
@@ -191,6 +191,7 @@ export interface Draft {
   services: { name: string; quote: string; keywords: string[] }[];
   certifications: { status: string; quote: string }[];
   unproven: string[];
+  unproven_certifications: string[];
   clipped: boolean;
   codes_from_records: boolean;
 }

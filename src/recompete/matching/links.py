@@ -335,7 +335,7 @@ def refresh(con: sqlite3.Connection) -> int:
 
 
 def fill(path: Path | str) -> None:
-    """Make the links if there have never been any."""
+    """Make the links if there have never been any, as in data from an earlier version."""
     con = db.connect(path)
     try:
         if not con.execute("SELECT EXISTS (SELECT 1 FROM links)").fetchone()[0]:

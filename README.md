@@ -8,12 +8,41 @@ about to expire. No account or API key is needed.
 
 **Status:** early development.
 
-## Run from source
+## Get started
 
-You need [uv](https://docs.astral.sh/uv/) and Node 22 or newer.
+You need:
 
-    cd web && npm ci && npm run build && cd ..
+- [Git](https://git-scm.com/downloads), [uv](https://docs.astral.sh/uv/) and
+  [Node](https://nodejs.org/) 22 or newer
+- About 1.5 GB of free disk space while it downloads, and about 550 MB after
+
+Run these one at a time. They work on Mac, Linux and Windows:
+
+    git clone https://github.com/edu-gavinallison/recompete.git
+    cd recompete/web
+    npm ci
+    npm run build
+    cd ..
     uv run recompete
+
+Your browser opens at http://localhost:8484. Choose **Download the data** to start the
+first download, then set up your company.
+
+- **To stop it:** press Ctrl+C in the terminal.
+- **To open it again:** run `uv run recompete` in the `recompete` folder.
+- **To refresh the data:** click "Updated" in the app, then **Update data**, or run
+  `uv run recompete sync`. It never updates on its own.
+- **To get a newer version:** run `git pull`, then repeat the steps
+  above from `cd recompete/web`.
+
+Your data and company profile are in one file, `recompete.db`. To start over,
+stop Recompete and delete the file.
+
+| System | Folder |
+|---|---|
+| Mac | `~/Library/Application Support/recompete` |
+| Linux | `~/.local/share/recompete` |
+| Windows | `%LOCALAPPDATA%\recompete` |
 
 ## What it covers
 
@@ -40,8 +69,15 @@ Matching uses plain rules, not AI, and every record says why it fits:
 - **Possible:** your industry only, or several of your words in the text of a
   record with no industry.
 
-When you choose states, notices that don't say where the work is still show,
-because most leave it out.
+Most notices leave the place of work blank. When you choose states, Recompete
+reads the notice's text instead:
+
+- **It says the work is elsewhere:** left out.
+- **It only mentions other states:** possible at most.
+- **It never says:** good at most, and labelled.
+
+Open notices reserved for a kind of business you aren't are left out. Contract
+records don't say who they were reserved for, so check each recompete.
 
 ## Finding the replacement notice
 
@@ -74,11 +110,15 @@ else works without it.
 
 - **Ollama:** free, and the text stays on your computer. Start Ollama and any
   chat model you have appears in the app.
-- **Claude:** `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+- **Claude:** install the
+  [ant command](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)
+  and run `ant auth login`, or set `ANTHROPIC_API_KEY`. Then restart Recompete.
   The app shows an estimated cost first. Anthropic keeps the text for 30 days.
 
-Recompete never stores your key. The model gets no tools, and services it can't
-back up with a sentence from your text are dropped.
+Recompete never stores your key, and the model gets no tools. A service is
+dropped unless a sentence from your text backs it up, and a certification is
+ticked only if the text names it. AI still makes mistakes, small local models
+most of all, so check the draft before you save it.
 
 ## License
 

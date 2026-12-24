@@ -9,6 +9,10 @@ its industry code is yours, or both:
                record names no industry
 
 Anything you could not bid on is left out first.
+
+When you choose states, a notice whose place is blank is judged by its text. If
+the text puts the work elsewhere, it's left out. If it only mentions other
+states, it's possible at most, and if it gives no place at all, good at most.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from recompete.matching.places import named_states
+from recompete.matching.places import mentioned_states, stated_places
 from recompete.matching.profile import Profile, load
 from recompete.store.db import now
 from recompete.store.queries import phrase
@@ -64,10 +68,13 @@ class Match:
     title: list[str] = field(default_factory=list)
     text: list[str] = field(default_factory=list)
     industry: str = ""
+    place: str = ""  # unknown, or the other states its text mentions
 
     @property
     def row(self) -> tuple:
         reasons = {"title": self.title, "text": self.text, "industry": self.industry}
+        if self.place:
+            reasons["place"] = self.place
         return (self.record_id, self.level, len(self.title), json.dumps(reasons))
 
 
@@ -123,6 +130,23 @@ def _level(title: list[str], text: list[str], code: str, wanted: tuple[str, ...]
     return POSSIBLE if len(text) > 1 and not other else 0
 
 
+def _place(r: sqlite3.Row, states: list[str]) -> tuple[int, str]:
+    """The best level a notice can have given where the work is, and a note about it."""
+    if r["country"] not in ("", "USA"):
+        return 0, ""
+    if r["state"]:
+        return (STRONG if r["state"] in states else 0), ""
+    stated = stated_places(r["title"], r["description"])
+    if stated:
+        return (0 if stated.isdisjoint(states) else STRONG), ""
+    mentioned = mentioned_states(r["description"])
+    if not mentioned:
+        return GOOD, "unknown"
+    if mentioned.isdisjoint(states):
+        return POSSIBLE, ", ".join(sorted(mentioned)[:4])
+    return STRONG, ""
+
+
 def match_notices(con: sqlite3.Connection, p: Profile) -> list[Match]:
     title = _hits(con, "notices_fts", "title", p.keywords)
     text = _hits(con, "notices_fts", "description", p.keywords)
@@ -130,7 +154,7 @@ def match_notices(con: sqlite3.Connection, p: Profile) -> list[Match]:
     wanted = tuple(p.naics)
     matches = []
     for r in con.execute(
-        "SELECT rowid, id, title, naics, set_aside_code, state, country FROM notices "
+        "SELECT rowid, id, title, description, naics, set_aside_code, state, country FROM notices "
         "WHERE active = 1 AND latest = 1 AND ("
         "  (kind = 'open' AND deadline_utc >= :now) OR "
         "  (kind = 'early' AND (deadline_utc = '' OR deadline_utc >= :now)))",
@@ -138,16 +162,13 @@ def match_notices(con: sqlite3.Connection, p: Profile) -> list[Match]:
     ):
         if r["rowid"] in excluded or not may_bid(r["set_aside_code"], p.statuses):
             continue
-        if p.states:
-            abroad = r["country"] not in ("", "USA")
-            places = {r["state"]} if r["state"] else named_states(r["title"])
-            if abroad or (places and places.isdisjoint(p.states)):
-                continue
         in_title = title.get(r["rowid"], [])
         in_text = [t for t in text.get(r["rowid"], []) if t not in in_title]
         if level := _level(in_title, in_text, r["naics"], wanted):
             ours = r["naics"] if wanted and r["naics"].startswith(wanted) else ""
-            matches.append(Match(r["id"], level, in_title, in_text, ours))
+            most, place = _place(r, p.states) if p.states else (STRONG, "")
+            if most:
+                matches.append(Match(r["id"], min(level, most), in_title, in_text, ours, place))
     return matches
 
 

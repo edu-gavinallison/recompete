@@ -60,6 +60,9 @@ SCHEMA = _object(
 )
 
 
+GENERIC = {"and", "for", "the", "servi", "suppo", "solut", "manag"}
+
+
 def _plain(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.lower()))
 
@@ -68,6 +71,10 @@ def in_text(quote: str, text: str) -> bool:
     """Whether the words appear in the text in that order. Ignores case and punctuation."""
     words = _plain(quote)
     return len(words) >= 8 and f" {words} " in f" {text} "
+
+
+def sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.!?])\s+|\n+", text)
 
 
 def find_support(claim: str, text: str, name: str = "") -> str:
@@ -81,11 +88,41 @@ def find_support(claim: str, text: str, name: str = "") -> str:
 
     wanted = stems(claim) - stems(name)
     best, share = "", 0.0
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+    for sentence in sentences(text):
         found = len(wanted & stems(sentence)) / max(1, len(wanted))
         if found > share:
             best, share = sentence.strip(), found
     return best[:300] if len(wanted) >= 2 and share >= 0.7 else ""
+
+
+# What a quote has to say before it counts as evidence of each certification.
+PROOF = {
+    "small": r"small\b.{0,20}\bbusiness|\b8\s*\(a\)|\b8a\b|hub\s?zone|sdvosb|wosb|vosb",
+    "8a": r"\b8\s*\(a\)|\b8-?a\b",
+    "hubzone": r"hub\s?zone",
+    "sdvosb": r"service[\s-]*disabled|sdvosb",
+    "vosb": r"veteran\w*\b.{0,30}\bowned|owned\b.{0,30}\bveteran|vosb",
+    "wosb": r"\bwom[ae]n\b.{0,30}\bowned|owned\b.{0,30}\bwom[ae]n|wosb",
+    "edwosb": r"edwosb|economically[\s-]*disadvantaged[\s-]*wom[ae]n",
+    "native": r"\b(?:native|trib|indian).{0,40}\bowned|owned\b.{0,40}\b(?:native|trib|indian)"
+    r"|native corporation|native hawaiian organization",
+}
+
+
+def proves(quote: str, status: str) -> bool:
+    return re.search(PROOF[status], quote, re.IGNORECASE) is not None
+
+
+def about(service: dict) -> bool:
+    """Whether the quote and the service share a telling word."""
+
+    def stems(s: str) -> set[str]:
+        return {w[:5] for w in _plain(s).split() if len(w) > 2} - GENERIC
+
+    said = stems(service["quote"])
+    named = stems(" ".join([service["name"], *service["keywords"]]))
+    # "mow" and "mowing", "lawn" and "lawns"
+    return any(a.startswith(b) or b.startswith(a) for a in said for b in named)
 
 
 def draft(model: Model, text: str) -> dict:
@@ -97,13 +134,22 @@ def draft(model: Model, text: str) -> dict:
     for service in answer.get("services", [])[:10]:
         if not in_text(service["quote"], plain):
             service["quote"] = find_support(service["quote"], sent, answer.get("name", ""))
-        (services if service["quote"] else unproven).append(service)
+        if not service["quote"] or not about(service):
+            # Small models quote the wrong sentence. Look for one that names the service.
+            service["quote"] = find_support(service["name"], sent)
+        backed = bool(service["quote"])
+        (services if backed else unproven).append(service)
     if not services:
         raise AIError(
             f"{model.label} didn't find any services it could back up with that text. Try a page "
             "or file that lists what the company does, or a different model."
         )
-    certifications = [c for c in answer.get("certifications", []) if in_text(c["quote"], plain)]
+    claimed = [c for c in answer.get("certifications", []) if c["status"] in PROOF]
+    for c in claimed:
+        if not (in_text(c["quote"], plain) and proves(c["quote"], c["status"])):
+            c["quote"] = next((s for s in sentences(sent) if proves(s, c["status"])), "")[:300]
+    certifications = [c for c in claimed if c["quote"]]
+    held = {c["status"] for c in certifications}
     keywords = [k.strip()[:80] for s in services for k in s["keywords"][:4] if len(k.strip()) >= 2]
     try:
         profile = Profile(
@@ -120,6 +166,7 @@ def draft(model: Model, text: str) -> dict:
         "profile": profile.model_dump(),
         "services": services,
         "certifications": certifications,
+        "unproven_certifications": sorted({c["status"] for c in claimed} - held),
         "unproven": [s["name"] for s in unproven],
         "clipped": len(text) > len(sent),
     }

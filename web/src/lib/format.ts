@@ -79,6 +79,17 @@ const moneyFormat = new Intl.NumberFormat("en-US", {
 export const money = (value: number | null) =>
   value === null ? "Value not listed" : moneyFormat.format(value);
 
+/** Reads "1.5M", "250k" or "$25,000". Blank is null, and anything unclear is undefined. */
+export function parseMoney(text: string): number | null | undefined {
+  const plain = text.toLowerCase().replace(/[$,\s]/g, "");
+  if (!plain) return null;
+  const parts = plain.match(/^(\d+\.?\d*|\.\d+)(k|thousand|m|mm|million|b|billion)?$/);
+  if (!parts) return undefined;
+  const scale = { k: 1e3, t: 1e3, m: 1e6, b: 1e9 }[parts[2]?.[0] ?? ""] ?? 1;
+  const value = Math.round(Number(parts[1]) * scale);
+  return value < 1e13 ? value : undefined;
+}
+
 export const number = (value: number) => value.toLocaleString("en-US");
 
 const SMALL = new Set(["of", "the", "and", "for", "in", "on", "to", "at", "by"]);

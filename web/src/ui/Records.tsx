@@ -12,10 +12,20 @@ const useNarrow = () =>
     () => phone.matches,
   );
 
+const useWidth = () =>
+  useSyncExternalStore(
+    (changed) => {
+      window.addEventListener("resize", changed);
+      return () => window.removeEventListener("resize", changed);
+    },
+    () => Math.floor(window.innerWidth / 20) * 20,
+  );
+
 export interface Column<T> {
   label: string;
   width: string; // a CSS grid track
   end?: boolean; // numbers and dates line up on the right
+  from?: number; // left out of windows narrower than this, so titles keep their room
   cell: (item: T) => ReactNode;
 }
 
@@ -45,7 +55,9 @@ export function Records<T extends { id: string }>(props: {
   const page = Number(params.get("page")) || 1;
   const pages = Math.max(1, Math.ceil(props.total / props.pageSize));
   const { items } = props;
-  const tracks = { gridTemplateColumns: props.columns.map((c) => c.width).join(" ") };
+  const width = useWidth();
+  const columns = props.columns.filter((c) => width >= (c.from ?? 0));
+  const tracks = { gridTemplateColumns: columns.map((c) => c.width).join(" ") };
 
   const href = (id: string) => {
     const next = new URLSearchParams(params);
@@ -115,7 +127,7 @@ export function Records<T extends { id: string }>(props: {
         </div>
         {!narrow && Boolean(items?.length) && (
           <div className="cells heads" style={tracks} aria-hidden="true">
-            {props.columns.map((c) => (
+            {columns.map((c) => (
               <span key={c.label} className={c.end ? "end" : undefined}>
                 {c.label}
               </span>
@@ -146,7 +158,7 @@ export function Records<T extends { id: string }>(props: {
                 >
                   {narrow
                     ? props.compact(item)
-                    : props.columns.map((c) => (
+                    : columns.map((c) => (
                         <span key={c.label} className={c.end ? "end" : undefined}>
                           {c.cell(item)}
                         </span>

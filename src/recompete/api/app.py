@@ -130,6 +130,12 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     path = path or db.default_path()
     sources = sources or SOURCES
     db.initialise(path)
+    # Notices close and the matching rules improve, so match again on every start.
+    con = db.connect(path)
+    try:
+        rules.refresh(con)
+    finally:
+        con.close()
     manager = SyncManager(path, sources)
     # Data downloaded by an earlier version has no links yet. This takes seconds.
     threading.Thread(target=links.fill, args=(path,), name="links", daemon=True).start()
