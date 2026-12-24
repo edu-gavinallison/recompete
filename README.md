@@ -43,6 +43,30 @@ Matching uses plain rules, not AI, and every record says why it fits:
 When you choose states, notices that don't say where the work is still show,
 because most leave it out.
 
+## Finding the replacement notice
+
+Recompete links an expiring contract to the live notice that may replace it.
+No public record says which notice replaces which contract, so there are two
+kinds of link, and each shows its reasons:
+
+- **Named:** the notice gives the contract's number.
+- **Likely:** the notice and contract share a type of work, telling words, and
+  dates and places that don't conflict. They come from the same buying office,
+  or from the same department when nearly all the words match.
+
+On the data of 24 December 2026 there were 363 links, 306 of them likely. Two
+checks of the likely ones:
+
+- **How often they're right:** of 45 picked at random, 28 looked right from the
+  published text, 4 looked wrong, and 13 couldn't be settled. A later rule
+  removed 2 of the 4.
+- **How many they miss:** open and early notices named a contract 33 times. With
+  the number hidden, the rules found the right contract 8 times, never picked a
+  wrong one, and proposed nothing the other 25 times.
+
+So no link doesn't mean no replacement is out, and a likely link is a lead to
+check. Construction, one-off ship repairs and goods are never linked.
+
 ## AI, if you want it
 
 Only writing the draft from a website, file or description uses AI. Everything

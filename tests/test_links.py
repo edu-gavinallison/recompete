@@ -1,0 +1,161 @@
+from datetime import date, timedelta
+
+import pytest
+from conftest import make_contract, make_notice
+from fastapi.testclient import TestClient
+
+from recompete.api.app import create_app
+from recompete.matching import links
+from recompete.store import queries
+
+TITLE = "Elevator Maintenance Services, Hines Laundry Annex"
+
+
+def day(offset: int) -> str:
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
+def notice(native_id="n1", **values):
+    defaults = {
+        "title": TITLE,
+        "posted": day(-5) + " 09:00:00",
+        "solicitation": "36C25227Q0100",
+        "agency": "VETERANS AFFAIRS, DEPARTMENT OF",
+        "naics": "238290",
+        "psc": "J035",
+        "state": "IL",
+    }
+    return make_notice(native_id, **(defaults | values))
+
+
+def contract(native_id="c1", **values):
+    defaults = {
+        "award_id": "36C25222C0044",
+        "description": "ELEVATOR MAINTENANCE HINES LAUNDRY ANNEX",
+        "incumbent": "OTIS ELEVATOR COMPANY",
+        "agency": "Department of Veterans Affairs",
+        "naics": "238290",
+        "psc": "J035",
+        "state": "IL",
+        "start_date": day(-1500),
+        "end_date": day(60),
+    }
+    return make_contract(native_id, **(defaults | values))
+
+
+@pytest.fixture
+def found(load, con):
+    def run(*records) -> list[dict]:
+        others = [
+            contract(
+                f"x{i}",
+                award_id=f"{100000 + i}22C0001",
+                description=f"ELEVATOR MAINTENANCE LAUNDRY ANNEX SITE{i}",
+                agency="Other",
+            )
+            for i in range(6)
+        ]
+        load([*others, *[r for r in records if hasattr(r, "incumbent")]], full_snapshot=False)
+        load([r for r in records if not hasattr(r, "incumbent")])
+        links.refresh(con)
+        return [dict(r) for r in con.execute("SELECT * FROM links")]
+
+    return run
+
+
+def test_same_office_work_and_words_is_likely(found, con):
+    [link] = found(notice(), contract())
+    assert link["kind"] == "likely"
+    detail = queries.get_contract(con, link["contract_id"])
+    [linked] = detail["notices"]
+    assert linked["title"] == TITLE
+    assert linked["reasons"]["office"] is True
+    assert linked["reasons"]["place"] == "IL"
+    assert "hines" in linked["reasons"]["words"]
+    [back] = queries.get_notice(con, link["notice_id"])["contracts"]
+    assert back["incumbent"] == "OTIS ELEVATOR COMPANY"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"psc": "S201", "naics": "561720"},
+        {"end_date": day(700)},
+        {"start_date": day(-10)},
+        {"description": "BOILER INSPECTION"},
+        {"award_id": "36C99922C0044", "description": "ELEVATOR MAINTENANCE"},
+        {"description": "ELEVATOR MAINTENANCE HINES LAUNDRY ANNEX USS HALSEY"},
+    ],
+    ids=["other work", "ends too late", "just began", "words", "office", "ship"],
+)
+def test_conflicts_stop_a_likely_link(found, change):
+    assert found(notice(), contract(**change)) == []
+
+
+def test_a_state_in_the_title_has_to_agree(found):
+    """The place field alone can be the office's, so equal wording outweighs it."""
+    assert found(notice(title=TITLE + ", IL"), contract(state="OH")) == []
+
+
+def test_equal_wording_outweighs_the_place_field(found):
+    assert len(found(notice(), contract(state="OH"))) == 1
+
+
+def test_another_office_needs_nearly_all_the_words(found):
+    [link] = found(notice(), contract(award_id="36C99922C0044"))
+    assert '"office": false' in link["reasons"]
+
+
+def test_construction_is_never_likely(found):
+    assert found(notice(psc="Z2AA"), contract(psc="Z2AA")) == []
+
+
+def test_a_number_in_the_text_is_named(found):
+    text = "This is a follow-on to contract 36C252-22-C-0044."
+    [link] = found(
+        notice(title="Vertical transport", description=text, psc="", naics="", state=""), contract()
+    )
+    assert link["kind"] == "named"
+
+
+def test_a_number_shared_by_two_contracts_is_not_trusted(found):
+    text = "Follow-on to 36C25222C0044."
+    twins = contract("a", description="ONE"), contract("b", description="TWO")
+    assert found(notice(title="Vertical transport", description=text), *twins) == []
+
+
+def test_the_award_a_notice_led_to_is_not_its_predecessor(found):
+    text = "Awarded as 36C25222C0044."
+    just_begun = contract(start_date=day(-10), description="LIFTS")
+    assert found(notice(title="Vertical transport", description=text), just_begun) == []
+
+
+def test_numbered_groups_have_to_agree():
+    assert not links.same_labels("Janitorial Group 7", "JANITORIAL SERVICES GROUP 4")
+    assert not links.same_labels("Support for PMA-201", "PMA 299 SUPPORT")
+    assert links.same_labels("FY 27 Janitorial Group 7", "FY 24 JANITORIAL GROUP 7")
+
+
+def test_agency_names_agree_across_sources():
+    assert links.department("DEPT OF DEFENSE") == links.department("Department of Defense")
+
+
+def test_only_a_notice_you_can_still_answer_counts(found, con, path):
+    found(notice(), contract())
+    f = queries.ContractFilter(replacement=True)
+    [row] = queries.list_contracts(con, f, "ending")["items"]
+    assert row["replacement_out"] == 1
+    with con:
+        con.execute("UPDATE notices SET deadline_utc = '2020-01-01T00:00:00Z'")
+    assert queries.list_contracts(con, f, "ending")["total"] == 0
+    assert len(queries.get_contract(con, row["id"])["notices"]) == 1
+    with TestClient(create_app(path), base_url="http://localhost") as client:
+        assert client.get("/api/contracts?replacement=true").json()["total"] == 0
+
+
+def test_older_data_gets_links(found, con, path):
+    found(notice(), contract())
+    with con:
+        con.execute("DELETE FROM links")
+    links.fill(path)
+    assert con.execute("SELECT count(*) FROM links").fetchone()[0] == 1

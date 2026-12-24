@@ -9,7 +9,7 @@ import webbrowser
 from pathlib import Path
 
 from recompete import __version__
-from recompete.matching import rules
+from recompete.matching import links, rules
 from recompete.sources import SOURCES, SourceError
 from recompete.store import db
 
@@ -39,6 +39,7 @@ def _sync(path: Path, keys: list[str], everything: bool) -> int:
         )
     con = db.connect(path)
     rules.refresh(con)
+    links.refresh(con)
     con.close()
     return 1 if failed else 0
 

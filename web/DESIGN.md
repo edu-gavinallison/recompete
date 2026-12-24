@@ -6,6 +6,7 @@ The app is a work tool for scanning short and very long lists. It should look pl
 
 - **Color has one job each.** Blue marks what you can act on or have selected. Amber and red appear only on dates that are close. Everything else is neutral.
 - **Fit is shown twice:** three steps and a word, never color alone. The record itself says why it fits.
+- **A link between records is a claim, so it shows its evidence.** Say "possible" unless one record names the other.
 - **One typeface,** IBM Plex Sans, in weights 400, 500 and 600. Nothing under 12px on a desktop.
 - **Sentence case.** Agencies publish names in capitals; `lib/format.ts` makes them readable.
 - **Numbers and dates line up on the right.** Titles get the widest column and up to two lines.

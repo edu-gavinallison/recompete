@@ -21,8 +21,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from recompete import __version__
 from recompete.ai import drafting, providers, reading
+from recompete.matching import links, rules
 from recompete.matching import profile as profiles
-from recompete.matching import rules
 from recompete.sources import SOURCES, Source, SourceError
 from recompete.store import db, queries
 
@@ -69,6 +69,8 @@ class SyncManager:
             con = db.connect(self.path)
             try:
                 rules.refresh(con)
+                progress("Linking contracts to notices", None)
+                links.refresh(con)
             finally:
                 con.close()
         except SourceError as err:
@@ -117,9 +119,10 @@ def contract_filter(
     ends_from: date | None = None,
     ends_to: date | None = None,
     fit: Fit = None,
+    replacement: bool = False,
 ) -> queries.ContractFilter:
     return queries.ContractFilter(
-        q, agency, state, naics, min_amount, max_amount, ends_from, ends_to, fit
+        q, agency, state, naics, min_amount, max_amount, ends_from, ends_to, fit, replacement
     )
 
 
@@ -128,6 +131,8 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     sources = sources or SOURCES
     db.initialise(path)
     manager = SyncManager(path, sources)
+    # Data downloaded by an earlier version has no links yet. This takes seconds.
+    threading.Thread(target=links.fill, args=(path,), name="links", daemon=True).start()
 
     app = FastAPI(title="Recompete", version=__version__, docs_url="/api/docs", redoc_url=None)
     # Other websites can point a hostname at 127.0.0.1; only answer to our own names.
