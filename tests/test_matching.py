@@ -208,3 +208,24 @@ def test_place_evidence_limits_how_well_a_notice_fits(con, load):
     }
     everywhere = rules.match_notices(con, Profile(**work))
     assert [m.level for m in everywhere] == [3] * 7
+
+
+def test_other_names_for_the_same_work_count(con, load):
+    load(
+        [
+            make_notice("same", title="Custodial services", naics="561720"),
+            make_notice("both", title="Janitorial and custodial services", naics="561720"),
+            make_notice("other", title="Dry cleaning services", naics="812320"),
+        ]
+    )
+    profile = Profile(keywords=["janitorial services", "janitorial"], naics=["561720"])
+    found = {m.record_id: m for m in rules.match_notices(con, profile)}
+    assert set(found) == {"fake-same", "fake-both"}
+    assert found["fake-same"].level == rules.STRONG
+    assert found["fake-same"].title == ["custodial services", "custodial"]
+    assert rules.preview(con, profile)["keywords"]["janitorial services"] >= 1
+
+
+def test_leaving_words_out_stays_exact(con, load):
+    load([make_notice("a", title="Custodial services", naics="561720")])
+    assert rules.match_notices(con, Profile(naics=["561720"], exclude=["janitorial"]))

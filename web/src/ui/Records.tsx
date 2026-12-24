@@ -43,6 +43,7 @@ export function Records<T extends { id: string }>(props: {
   noun: [one: string, many: string];
   sort: ReactNode;
   empty: ReactNode;
+  hidden?: ReactNode;
   columns: Column<T>[];
   compact: (item: T) => ReactNode;
   detail: (id: string) => ReactNode;
@@ -125,6 +126,7 @@ export function Records<T extends { id: string }>(props: {
           </p>
           {props.sort}
         </div>
+        {!props.error && props.hidden}
         {!narrow && Boolean(items?.length) && (
           <div className="cells heads" style={tracks} aria-hidden="true">
             {columns.map((c) => (

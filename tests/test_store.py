@@ -145,9 +145,54 @@ def test_starting_up_leaves_a_live_sync_alone(path, con):
             (started,),
         )
     con.commit()
-    db.initialise(path)
-    rows = con.execute("SELECT status FROM sync_runs ORDER BY id").fetchall()
-    assert [r["status"] for r in rows] == ["failed", "running"]
+    with db._only_one(path, "fake") as mine:
+        assert mine
+        db.initialise(path)
+        assert statuses(con) == ["failed", "running"]
+    db.initialise(path)  # whoever was working on it has gone
+    assert statuses(con) == ["failed", "failed"]
+
+
+def statuses(con):
+    return [r["status"] for r in con.execute("SELECT status FROM sync_runs ORDER BY id")]
+
+
+def test_two_copies_never_update_one_source_together(path, load):
+    with db._only_one(path, "fake"), pytest.raises(SourceError, match="already updating"):
+        load([make_notice("a")])
+    load([make_notice("a")])
+
+
+def test_unrelated_notices_that_share_a_number_all_show(load, con):
+    def notice(key, title, day, naics, number="S1"):
+        return make_notice(key, title=title, posted=day, naics=naics, solicitation=number)
+
+    load(
+        [
+            notice("roof1", "Roof snow block", "2026-01-01", "332322"),
+            notice("roof2", "Roof snow blocks, amended", "2026-01-03", "332322"),
+            notice("lift", "Vertical transportation maintenance", "2026-01-02", "238290"),
+            notice("award", "Award notice", "2026-01-04", "238290"),
+            notice("cot", "Folding cot", "2026-01-01", "337126", "SPE8ED27RXXXX"),
+            notice("tent", "Canvas tent", "2026-01-02", "337126", "SPE8ED27RXXXX"),
+        ]
+    )
+    assert set(notices(con)) == {"fake-roof2", "fake-award", "fake-cot", "fake-tent"}
+    assert [v["id"] for v in q.get_notice(con, "fake-roof2")["versions"]] == ["fake-roof1"]
+    assert [v["id"] for v in q.get_notice(con, "fake-award")["versions"]] == ["fake-lift"]
+
+
+def test_a_search_says_what_fit_is_hiding(load, con):
+    load([make_notice("a"), make_notice("b", title="Roof repair")])
+    con.execute("INSERT INTO matches VALUES ('fake-a', 3, 1, '{}')")
+
+    def count(**f):
+        found = q.list_notices(con, q.NoticeFilter(**f), "deadline")
+        return found["total"], found["everything"]
+
+    assert count(fit=2) == (1, None)
+    assert count(fit=2, q="roof") == (0, 1)
+    assert count(q="roof") == (1, None)
 
 
 class ChangingSource(Source):

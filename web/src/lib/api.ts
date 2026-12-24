@@ -119,6 +119,8 @@ export interface Page<T> {
   total: number;
   page: number;
   page_size: number;
+  /** Matches when fit is ignored. Only given for a search, or when nothing fits. */
+  everything: number | null;
   items: T[];
 }
 

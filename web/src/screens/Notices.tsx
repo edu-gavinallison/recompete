@@ -6,7 +6,8 @@ import {
 } from "../lib/format";
 import { useIndustries } from "../lib/profile";
 import { SECTORS } from "../lib/sectors";
-import { apiParams, useUrl } from "../lib/url";
+import { apiParams, navigate, useUrl } from "../lib/url";
+import { Hidden, Nothing } from "../ui/Hidden";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
 import { Fit, WhyItFits } from "../ui/Fit";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
@@ -63,7 +64,7 @@ const FIELD_NAMES: Record<string, string> = {
 
 export function Notices({ facets }: { facets?: Facets }) {
   const { params, update } = useUrl();
-  const { fit, hasProfile } = useShow();
+  const { fit } = useShow();
   const query = apiParams(params, "show");
   if (fit) query.set("fit", String(fit));
   const sort = params.get("sort") ?? (fit ? "fit" : "deadline");
@@ -159,19 +160,14 @@ export function Notices({ facets }: { facets?: Facets }) {
             onChange={(v) => filter({ sort: v === (fit ? "fit" : "deadline") ? null : v })}
           />
         }
+        hidden={<Hidden found={list.data} />}
         empty={
-          <div className="message">
-            <h2>No notices match</h2>
-            <p>
-              {hasProfile && fit
-                ? "Remove a filter, or choose “Include possible” above to see looser matches."
-                : "Remove a filter to see more."}
-              {params.has("state") && " Most notices don’t state a place, so the state filter hides them."}
-            </p>
-            <button type="button" className="button" onClick={() => (window.location.href = "/opportunities")}>
-              Clear filters
-            </button>
-          </div>
+          <Nothing
+            title="No notices match"
+            found={list.data}
+            tip={params.has("state") ? "Most notices don’t state a place, so the state filter hides them." : undefined}
+            onClear={() => navigate("/opportunities")}
+          />
         }
         columns={fit ? [FIT, ...COLUMNS] : COLUMNS}
         compact={(n) => <Compact notice={n} />}

@@ -119,3 +119,39 @@ def test_starting_again_updates_the_matches(path, con, load):
         save(con, Profile(keywords=["network support"]))
     with TestClient(create_app(path, {}), base_url="http://localhost") as c:
         assert c.get("/api/notices", params={"fit": 2}).json()["total"] == 1
+
+
+def test_a_failed_first_download_still_matches_what_arrived(path):
+    error = SourceError("Site is down")
+    sources = {"fake": FakeSource([make_notice(str(i)) for i in range(1000)], error=error)}
+    with TestClient(create_app(path, sources), base_url="http://localhost") as c:
+        c.put("/api/profile", json={"keywords": ["network support"]})
+        c.post("/api/sync/fake")
+        finish(c)
+        for _ in range(200):
+            if c.get("/api/notices?fit=2").json()["total"] == 1000:
+                return
+            time.sleep(0.02)
+    raise AssertionError("what arrived was never matched")
+
+
+def test_a_first_download_is_matched_as_it_arrives(path, monkeypatch):
+    from recompete.api import app as api
+
+    monkeypatch.setattr(api, "MATCH_EVERY", 0)
+    seen = []
+
+    class Slow(FakeSource):
+        def fetch(self, progress):
+            yield from self.records
+            progress("Halfway", 0.5)
+            seen.append(c.get("/api/notices?fit=2").json()["total"])
+
+    with TestClient(
+        create_app(path, {"fake": Slow([make_notice(str(i)) for i in range(1000)])}),
+        base_url="http://localhost",
+    ) as c:
+        c.put("/api/profile", json={"keywords": ["network support"]})
+        c.post("/api/sync/fake")
+        finish(c)
+    assert seen == [1000]

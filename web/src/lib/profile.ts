@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { get, type Profile } from "./api";
+import { money } from "./format";
 
 export const EMPTY: Profile = {
   name: "",
@@ -50,3 +51,36 @@ const NAMES =
 export const STATES = NAMES.split(",").map((s) => ({ value: s.slice(0, 2), label: s.slice(3) }));
 
 export const stateName = (code: string) => STATES.find((s) => s.value === code)?.label ?? code;
+
+/** Whether two profiles would find the same things. */
+export const sameProfile = (a: Profile, b: Profile) =>
+  (Object.keys(EMPTY) as (keyof Profile)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+
+/**
+ * A draft says what the company does. Settings the source can't know, or didn't mention, stay as
+ * they were, and `kept` lists them so they can be checked.
+ */
+export function withSettings(drafted: Profile, before: Profile | null): { profile: Profile; kept: string[] } {
+  if (!before) return { profile: drafted, kept: [] };
+  const profile = { ...drafted };
+  const kept: string[] = [];
+  if (before.exclude.length) {
+    profile.exclude = before.exclude;
+    kept.push(`leave out ${before.exclude.join(", ")}`);
+  }
+  if (before.statuses.length) {
+    const added = before.statuses.includes("large") ? [] : drafted.statuses;
+    profile.statuses = [...new Set([...before.statuses, ...added])];
+    if (before.statuses.some((s) => !drafted.statuses.includes(s)))
+      kept.push(before.statuses.map(statusLabel).join(", "));
+  }
+  if (before.states.length) {
+    profile.states = before.states;
+    if (before.states.join() !== drafted.states.join()) kept.push(`states: ${before.states.map(stateName).join(", ")}`);
+  }
+  profile.min_value = before.min_value;
+  profile.max_value = before.max_value;
+  if (before.min_value !== null) kept.push(`smallest contract ${money(before.min_value)}`);
+  if (before.max_value !== null) kept.push(`largest contract ${money(before.max_value)}`);
+  return { profile, kept };
+}

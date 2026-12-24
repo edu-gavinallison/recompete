@@ -5,7 +5,8 @@ import {
   calm, daysUntil, endLabel, formatDate, localDate, money, monthEnd, renewalSignal, shortDate, tidyName,
 } from "../lib/format";
 import { SECTORS } from "../lib/sectors";
-import { apiParams, useUrl } from "../lib/url";
+import { apiParams, navigate, useUrl } from "../lib/url";
+import { Hidden, Nothing } from "../ui/Hidden";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
 import { Fit, WhyItFits } from "../ui/Fit";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
@@ -54,7 +55,7 @@ const today = () => {
 export function Contracts({ facets }: { facets?: Facets }) {
   const { params, update } = useUrl();
   const month = params.get("month");
-  const { fit, hasProfile } = useShow();
+  const { fit } = useShow();
   const sort = params.get("sort") ?? (fit ? "fit" : "ending");
   const query = apiParams(params, "month", "show");
   query.set("sort", sort);
@@ -159,17 +160,14 @@ export function Contracts({ facets }: { facets?: Facets }) {
             onChange={(v) => filter({ sort: v === (fit ? "fit" : "ending") ? null : v })}
           />
         }
+        hidden={<Hidden found={list.data} />}
         empty={
-          <div className="message">
-            <h2>No contracts match</h2>
-            <p>
-              Remove a filter or pick another month to see more.
-              {hasProfile && fit && " “Include possible” above shows looser matches."}
-            </p>
-            <button type="button" className="button" onClick={() => (window.location.href = "/recompetes")}>
-              Clear filters
-            </button>
-          </div>
+          <Nothing
+            title="No contracts match"
+            found={list.data}
+            tip={month ? "You can also pick another month." : undefined}
+            onClear={() => navigate("/recompetes")}
+          />
         }
         columns={fit ? [FIT, ...COLUMNS] : COLUMNS}
         compact={(c) => <Compact contract={c} />}

@@ -5,18 +5,21 @@ from __future__ import annotations
 import os
 import sqlite3
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime, timedelta
 from importlib import resources
-from itertools import islice
+from itertools import groupby, islice
 from pathlib import Path
 
 from platformdirs import user_data_path
 
 from recompete.models import Contract, Notice
 from recompete.sources.base import Progress, Source, SourceError
+from recompete.store import versions
 
 BATCH = 1000
+STOPPED = "Stopped before it finished."
 # Quick updates can miss a correction, so fetch everything again this often.
 COMPLETE_EVERY = timedelta(days=30)
 
@@ -52,13 +55,16 @@ def initialise(path: Path | str) -> None:
         if "scope" not in columns:  # made by an earlier version
             con.execute("ALTER TABLE sync_runs ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
             con.execute("ALTER TABLE sync_runs ADD COLUMN complete INTEGER NOT NULL DEFAULT 1")
-        # A run this old belongs to a process that has gone away. Newer ones may
-        # be another copy of Recompete still working.
-        con.execute(
-            "UPDATE sync_runs SET status = 'failed', message = 'Stopped before it finished.' "
-            "WHERE status = 'running' "
-            "AND started < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 hours')"
-        )
+        # A run nobody is working on was cut off, such as by closing the terminal.
+        for source, last in con.execute(
+            "SELECT source, max(id) FROM sync_runs WHERE status = 'running' GROUP BY source"
+        ).fetchall():
+            with _only_one(path, source) as idle:
+                con.execute(
+                    "UPDATE sync_runs SET status = 'failed', message = ? "
+                    "WHERE status = 'running' AND source = ? AND (? OR id < ?)",
+                    (STOPPED, source, idle, last),
+                )
         con.commit()
     finally:
         con.close()
@@ -207,25 +213,55 @@ def _changes_since(con: sqlite3.Connection, source: Source) -> date | None:
     return datetime.fromisoformat(last).date() if age < COMPLETE_EVERY else None
 
 
-def _mark_latest(con: sqlite3.Connection, source: str) -> None:
+def mark_latest(con: sqlite3.Connection) -> None:
     """Amendments are posted as new notices; keep only the newest in listings."""
-    con.execute(
-        """
-        WITH ranked AS (
-          SELECT rowid AS r, CASE WHEN solicitation = '' THEN 1 ELSE row_number() OVER (
-            PARTITION BY solicitation, agency, subagency ORDER BY posted DESC, native_id DESC
-          ) = 1 END AS newest
-          FROM notices WHERE source = ? AND active = 1
-        )
-        UPDATE notices SET latest = ranked.newest FROM ranked
-        WHERE notices.rowid = ranked.r AND notices.latest != ranked.newest
-        """,
-        (source,),
+    latest: dict[int, int] = {}
+    before = {}
+    rows = con.execute(
+        "SELECT rowid, source, solicitation, agency, subagency, title, naics, latest FROM notices "
+        "WHERE active = 1 "
+        "ORDER BY source, solicitation, agency, subagency, posted DESC, native_id DESC"
     )
+    for key, same in groupby(rows, lambda r: tuple(r)[1:5]):
+        notices = list(same)
+        groups = versions.split(notices) if key[1] else [[n] for n in notices]
+        for group in groups:
+            for position, notice in enumerate(group):
+                latest[notice["rowid"]] = int(position == 0)
+                before[notice["rowid"]] = notice["latest"]
+    con.executemany(
+        "UPDATE notices SET latest = ? WHERE rowid = ?",
+        [(new, row) for row, new in latest.items() if new != before[row]],
+    )
+
+
+@contextmanager
+def _only_one(path: Path | str, key: str) -> Iterator[bool]:
+    """Hold a source's lock, or yield False when another process has it.
+
+    The system lets go of the lock when a process ends, however it ends.
+    """
+    con = sqlite3.connect(f"{path}.{key}.lock", timeout=0, isolation_level=None)
+    try:
+        try:
+            con.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            yield False
+        else:
+            yield True
+    finally:
+        con.close()
 
 
 def sync(path: Path | str, source: Source, progress: Progress, everything: bool = False) -> Result:
     """Update one source: only what changed when that's possible, otherwise all of it."""
+    with _only_one(path, source.key) as mine:
+        if not mine:
+            raise SourceError("Another copy of Recompete is already updating this.")
+        return _sync(path, source, progress, everything)
+
+
+def _sync(path: Path | str, source: Source, progress: Progress, everything: bool) -> Result:
     con = connect(path)
     result = Result()
     since = None if everything else _changes_since(con, source)
@@ -235,7 +271,7 @@ def sync(path: Path | str, source: Source, progress: Progress, everything: bool 
         (source.key, now(), source.scope_id, since is None),
     ).lastrowid
     con.commit()
-    status, message = "failed", ""
+    status, message = "failed", STOPPED
     try:
         writer = Writer(con, source.record, run, source.end_dates())
         records = source.fetch(progress) if since is None else source.fetch_changes(progress, since)
@@ -245,11 +281,11 @@ def sync(path: Path | str, source: Source, progress: Progress, everything: bool 
             if source.full_snapshot:
                 result.removed = _retire_missing(con, source.key, run, result.total)
             if source.record is Notice:
-                _mark_latest(con, source.key)
+                mark_latest(con)
             else:
                 result.removed = _drop_contracts(con, source, run, since is None, result.total)
         con.execute("ANALYZE")
-        status = "done"
+        status, message = "done", ""
         return result
     except SourceError as err:
         message = str(err)
