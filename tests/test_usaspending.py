@@ -1,0 +1,86 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+import pytest
+
+from recompete.sources import SourceError, usaspending
+from recompete.sources.usaspending import Scope, UsaSpendingSource, cursor_date, month_slices
+
+
+def test_cursor_goes_back_as_a_date():
+    assert cursor_date("1811808000000") == "2027-06-01"
+    assert cursor_date("2027-06-01") == "2027-06-01"
+
+
+def test_month_slices_cover_every_day_once():
+    slices = month_slices(date(2026, 11, 15), date(2027, 1, 10))
+    assert slices == [
+        (date(2026, 11, 15), date(2026, 11, 30)),
+        (date(2026, 12, 1), date(2026, 12, 31)),
+        (date(2027, 1, 1), date(2027, 1, 10)),
+    ]
+
+
+class FakeApi:
+    """Behaves like the real endpoint, including rejecting its own cursor format."""
+
+    def __init__(self, days):
+        today = date.today()
+        self.rows = sorted(
+            (((today + timedelta(days=d)).isoformat(), i) for i, d in enumerate(days)),
+            reverse=True,
+        )
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        value = body["last_record_sort_value"]
+        if value.isdigit():
+            return httpx.Response(503)
+        after = [r for r in self.rows if r < (value, body["last_record_unique_id"])]
+        page = after[: body["limit"]]
+        stamp, uid = "None", None
+        if page:
+            moment = datetime.fromisoformat(page[-1][0]).replace(tzinfo=UTC)
+            stamp, uid = str(int(moment.timestamp() * 1000)), page[-1][1]
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "generated_internal_id": f"A{i}",
+                        "End Date": end,
+                        "NAICS": {"code": "541512", "description": "DESIGN"},
+                        "PSC": None,
+                    }
+                    for end, i in page
+                ],
+                "page_metadata": {
+                    "hasNext": len(after) > len(page),
+                    "last_record_sort_value": stamp,
+                    "last_record_unique_id": uid,
+                },
+            },
+        )
+
+
+def fetch(handler, **scope):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return list(UsaSpendingSource(Scope(**scope), client).fetch(lambda *_: None))
+
+
+def test_window_is_complete_and_exact(monkeypatch):
+    monkeypatch.setattr(usaspending, "PAGE_SIZE", 7)
+    days = [*range(-40, 100), 30, 30, 30]
+    got = fetch(FakeApi(days), days_back=30, days_ahead=60)
+    assert sorted(c.native_id for c in got) == sorted(
+        f"A{i}" for i, d in enumerate(days) if -30 <= d <= 60
+    )
+    assert got[0].naics_label == "DESIGN"
+    assert got[0].psc == ""
+
+
+def test_server_trouble_is_retried_then_reported(monkeypatch):
+    monkeypatch.setattr(usaspending.time, "sleep", lambda _: None)
+    with pytest.raises(SourceError, match="HTTP 503"):
+        fetch(lambda _: httpx.Response(503), days_back=0, days_ahead=1)
