@@ -20,8 +20,9 @@ You need [uv](https://docs.astral.sh/uv/) and Node 22 or newer.
 - **SAM.gov notices:** everything in the daily public file.
 - **USAspending contracts:** service contracts worth $25,000 or more that
   ended in the last 90 days or end in the next year, for every federal agency.
-  That's about 170,000 contracts. They take around 30 minutes to download, and
-  you can use the app meanwhile.
+  That's about 170,000 contracts. The first download takes around 30 minutes,
+  and you can use the app meanwhile. Later updates fetch only what changed, with
+  a full download every 30 days. `uv run recompete sync --full` forces one.
 
 End dates are current ones. Option years that haven't been used yet can push
 them back, so check a contract's record before planning around its date.

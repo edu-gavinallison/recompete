@@ -6,6 +6,10 @@ sort by end date and start the cursor at the date we want.
 
 One quirk: the API returns the cursor's date as epoch milliseconds, but only
 accepts an ISO date back. Sending its own value returns HTTP 503.
+
+Later updates ask only for what changed. The Department of Defense publishes its
+contracts 90 days late but keeps the original change date, so its changes have to
+be looked for 90 days back.
 """
 
 from __future__ import annotations
@@ -26,6 +30,12 @@ from recompete.sources.base import USER_AGENT, Progress, Source, SourceError
 URL = "https://api.usaspending.gov/api/v2/search/spending_by_award/"
 PAGE_SIZE = 100
 WORKERS = 8
+# Later than any contract ends, for walking every end date.
+FAR_FUTURE = date(2200, 1, 1)
+DEFENSE = [{"type": "awarding", "tier": "toptier", "name": "Department of Defense"}]
+DEFENSE_DELAY = 90
+# Changes can take a few days to be published, so look a little further back.
+OVERLAP = 4
 FIELDS = [
     "Award ID",
     "Recipient Name",
@@ -77,6 +87,10 @@ def date_slices(start: date, end: date) -> list[tuple[date, date]]:
         slices.append((start, last))
         start = last + timedelta(days=1)
     return slices
+
+
+def days(first: date, last: date) -> list[date]:
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
 
 
 def _pair(value: object) -> tuple[str, str]:
@@ -190,38 +204,76 @@ class UsaSpendingSource(Source):
             past_start = bool(found) and found[-1].end_date < first.isoformat()
             if not rows or past_start or not meta.get("hasNext"):
                 return
+            if not rows[-1].get("End Date"):
+                return  # only contracts without an end date are left
             following = (cursor_date(meta["last_record_sort_value"]), meta["last_record_unique_id"])
             if following == (sort_value, unique_id):
                 raise SourceError("USAspending repeated a page. Try again in a few minutes.")
             sort_value, unique_id = following
             page += 1
 
-    def fetch(self, progress: Progress) -> Iterator[Contract]:
+    @property
+    def scope_id(self) -> str:
+        return repr(self.scope)
+
+    def end_dates(self) -> tuple[date, date]:
         today = date.today()
-        slices = date_slices(
+        return (
             today - timedelta(days=self.scope.days_back),
             today + timedelta(days=self.scope.days_ahead),
         )
+
+    def fetch(self, progress: Progress) -> Iterator[Contract]:
+        filters = self._filters(date.today())
+        jobs = [(filters, *bounds) for bounds in date_slices(*self.end_dates())]
+        return self._run(jobs, progress, "expiring contracts")
+
+    def fetch_changes(self, progress: Progress, since: date) -> Iterator[Contract]:
+        today = date.today()
         filters = self._filters(today)
+
+        def changed_on(day: date) -> dict:
+            period = {"start_date": day.isoformat(), "end_date": day.isoformat()}
+            return filters | {"time_period": [period | {"date_type": "last_modified_date"}]}
+
+        # Every end date, so that contracts moved out of range are noticed too.
+        everything = (date.min, FAR_FUTURE)
+        overlap = timedelta(days=OVERLAP)
+        jobs = [(changed_on(d), *everything) for d in days(since - overlap, today)]
+        published = timedelta(days=DEFENSE_DELAY)
+        jobs += [
+            (changed_on(d) | {"agencies": DEFENSE}, *everything)
+            for d in days(since - published - overlap, today - published + timedelta(days=1))
+        ]
+        # Contracts that didn't change but now end within range.
+        edge = self.end_dates()[1]
+        reached = since + timedelta(days=self.scope.days_ahead - 1)
+        jobs += [(filters, *bounds) for bounds in date_slices(reached, edge)]
+        return self._run(jobs, progress, "changed contracts")
+
+    def _run(
+        self, jobs: list[tuple[dict, date, date]], progress: Progress, noun: str
+    ) -> Iterator[Contract]:
+        """Walk several sets of contracts at once."""
         client = self._client or httpx.Client(timeout=60, headers={"User-Agent": USER_AGENT})
         results: queue.Queue = queue.Queue(maxsize=50)
         stop = threading.Event()
 
-        def work(bounds: tuple[date, date]) -> None:
+        def work(job: tuple[dict, date, date]) -> None:
             try:
-                for batch in self._walk(client, filters, *bounds, stop):
+                for batch in self._walk(client, *job, stop):
                     results.put(batch)
                 results.put(None)
             except Exception as err:  # handed to the consumer, which re-raises it
                 results.put(err)
 
-        progress("Asking USAspending for expiring contracts", 0)
+        progress(f"Asking USAspending for {noun}", 0)
         pool = ThreadPoolExecutor(WORKERS)
         try:
-            for bounds in slices:
-                pool.submit(work, bounds)
+            for job in jobs:
+                pool.submit(work, job)
             finished = count = 0
-            while finished < len(slices):
+            while finished < len(jobs):
                 item = results.get()
                 if isinstance(item, Exception):
                     raise item
@@ -230,7 +282,7 @@ class UsaSpendingSource(Source):
                 else:
                     count += len(item)
                     yield from item
-                progress(f"Found {count:,} expiring contracts", finished / len(slices))
+                progress(f"Found {count:,} {noun}", finished / len(jobs))
         finally:
             stop.set()
             pool.shutdown(wait=False, cancel_futures=True)

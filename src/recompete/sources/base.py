@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
+from datetime import date
 
 from recompete import __version__
 from recompete.models import Contract, Notice
@@ -32,3 +33,18 @@ class Source(ABC):
 
     @abstractmethod
     def fetch(self, progress: Progress) -> Iterator[Notice | Contract]: ...
+
+    # The rest is optional, for sources that can report only what changed.
+
+    @property
+    def scope_id(self) -> str:
+        """Describes what fetch() covers. Empty means there are no quick updates."""
+        return ""
+
+    def fetch_changes(self, progress: Progress, since: date) -> Iterator[Notice | Contract]:
+        """Records that changed or came into range since an update on that day."""
+        raise NotImplementedError
+
+    def end_dates(self) -> tuple[date, date] | None:
+        """The first and last contract end dates worth keeping."""
+        return None

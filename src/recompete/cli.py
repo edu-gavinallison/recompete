@@ -14,7 +14,7 @@ from recompete.sources import SOURCES, SourceError
 from recompete.store import db
 
 
-def _sync(path: Path, keys: list[str]) -> int:
+def _sync(path: Path, keys: list[str], everything: bool) -> int:
     db.initialise(path)
     failed = 0
     for key in keys or list(SOURCES):
@@ -28,13 +28,13 @@ def _sync(path: Path, keys: list[str]) -> int:
 
         print(source.label)
         try:
-            r = db.sync(path, source, show)
+            r = db.sync(path, source, show, everything)
         except SourceError as err:
             failed += 1
             print(f"\r\033[K  Failed: {err}", file=sys.stderr)
             continue
         print(
-            f"\r\033[K  {r.total:,} records: {r.added:,} new, "
+            f"\r\033[K  {r.total:,} records checked: {r.added:,} new, "
             f"{r.changed:,} changed, {r.removed:,} no longer listed"
         )
     con = db.connect(path)
@@ -68,10 +68,13 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command")
     sync = commands.add_parser("sync", help="update data without opening the app")
     sync.add_argument("source", nargs="*", choices=[*SOURCES, []], help="default: every source")
+    sync.add_argument(
+        "--full", action="store_true", help="download everything again, not only what changed"
+    )
     args = parser.parse_args(argv)
     path = args.db or db.default_path()
     if args.command == "sync":
-        return _sync(path, args.source)
+        return _sync(path, args.source, args.full)
     return _serve(path, args.port, not args.no_browser)
 
 

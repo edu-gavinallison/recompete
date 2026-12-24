@@ -97,3 +97,40 @@ def test_small_contracts_are_asked_for():
 
     fetch(handler, days_back=0, days_ahead=1)
     assert asked[0] == [{"lower_bound": 25_000}]
+
+
+def test_changes_ask_for_recent_days_late_defense_days_and_the_new_edge():
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"results": [], "page_metadata": {"hasNext": False}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    today = date.today()
+    since = today - timedelta(days=2)
+    list(UsaSpendingSource(Scope(), client).fetch_changes(lambda *_: None, since))
+
+    def modified(defense):
+        return {
+            f["time_period"][0]["start_date"]
+            for f in (a["filters"] for a in asked)
+            if "date_type" in f["time_period"][0] and ("agencies" in f) == defense
+        }
+
+    def ago(*days):
+        return {(today - timedelta(days=d)).isoformat() for d in days}
+
+    assert modified(defense=False) == ago(*range(7))
+    assert modified(defense=True) == ago(*range(89, 97))
+    edges = [a for a in asked if "date_type" not in a["filters"]["time_period"][0]]
+    assert (
+        max(a["last_record_sort_value"] for a in edges) == (today + timedelta(days=366)).isoformat()
+    )
+
+
+def test_walking_stops_at_contracts_without_an_end_date():
+    row = {"generated_internal_id": "A", "End Date": None}
+    meta = {"hasNext": True, "last_record_sort_value": None, "last_record_unique_id": 5}
+    page = {"results": [row], "page_metadata": meta}
+    assert fetch(lambda _: httpx.Response(200, json=page), days_back=0, days_ahead=1) == []
