@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from datetime import date
 from importlib import resources
@@ -24,9 +25,11 @@ from recompete.ai import drafting, providers, reading
 from recompete.matching import links, rules
 from recompete.matching import profile as profiles
 from recompete.sources import SOURCES, Source, SourceError
+from recompete.sources.base import Progress
 from recompete.store import db, queries
 
 log = logging.getLogger("recompete")
+MATCH_EVERY = 60  # seconds, during a first download
 
 Many = Annotated[list[str], Query(default_factory=list, max_length=60)]
 Page = Annotated[int, Query(ge=1, le=10_000)]
@@ -60,26 +63,50 @@ class SyncManager:
         return True
 
     def _run(self, key: str) -> None:
+        first, matched = self._never_finished(key), time.monotonic()
+
         def progress(message: str, fraction: float | None) -> None:
+            nonlocal matched
             self.running[key] = {"message": message, "fraction": fraction}
+            # The first download is long, so match what has arrived as it goes.
+            if first and time.monotonic() - matched >= MATCH_EVERY:
+                self._match(None)
+                matched = time.monotonic()
 
         try:
             db.sync(self.path, self.sources[key], progress)
-            progress("Matching to your profile", None)
-            con = db.connect(self.path)
-            try:
-                rules.refresh(con)
-                progress("Linking contracts to notices", None)
-                links.refresh(con)
-            finally:
-                con.close()
         except SourceError as err:
             log.warning("%s: %s", key, err)
         except Exception:
             log.exception("Sync failed for %s", key)
+        try:
+            # After a failure too, since part of the data may have arrived.
+            first = False
+            progress("Matching to your profile", None)
+            self._match(progress)
         finally:
             with self._lock:
                 self.running.pop(key, None)
+
+    def _never_finished(self, key: str) -> bool:
+        con = db.connect(self.path)
+        try:
+            return "last_success" not in queries.last_runs(con).get(key, {})
+        finally:
+            con.close()
+
+    def _match(self, progress: Progress | None) -> None:
+        """Match to the profile and, at the end of an update, link contracts to notices."""
+        con = db.connect(self.path)
+        try:
+            rules.refresh(con)
+            if progress:
+                progress("Linking contracts to notices", None)
+                links.refresh(con)
+        except Exception:
+            log.exception("Matching failed")
+        finally:
+            con.close()
 
 
 def connection(request: Request) -> Iterator[sqlite3.Connection]:
@@ -133,6 +160,8 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     # Notices close and the matching rules improve, so match again on every start.
     con = db.connect(path)
     try:
+        with con:
+            db.mark_latest(con)
         rules.refresh(con)
     finally:
         con.close()

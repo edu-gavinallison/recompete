@@ -69,6 +69,10 @@ Matching uses plain rules, not AI, and every record says why it fits:
 - **Possible:** your industry only, or several of your words in the text of a
   record with no industry.
 
+A few kinds of work go by several names. "Janitorial" also finds custodial, and
+"trash" finds refuse and solid waste. The full list is in
+[synonyms.py](src/recompete/matching/synonyms.py), and additions are welcome.
+
 Most notices leave the place of work blank. When you choose states, Recompete
 reads the notice's text instead:
 

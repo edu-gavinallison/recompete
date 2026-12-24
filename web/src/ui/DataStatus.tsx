@@ -20,7 +20,7 @@ export function useSync() {
   });
 }
 
-/** Reload the lists once a source has finished updating and matching. */
+/** Reload the lists once a source has finished updating, and as a first download comes in. */
 export function useRefreshAfterSync() {
   const client = useQueryClient();
   const { data } = useStatus();
@@ -32,6 +32,14 @@ export function useRefreshAfterSync() {
     }
     before.current = state;
   }, [client, state]);
+  const arriving = Boolean(data?.sources.some((s) => s.progress && !s.last_run?.last_success));
+  useEffect(() => {
+    if (!arriving) return;
+    const lists = ["facets", "overview", "notices", "contracts", "timeline"];
+    const reload = () => client.invalidateQueries({ predicate: (q) => lists.includes(q.queryKey[0] as string) });
+    const timer = setInterval(reload, 20_000);
+    return () => clearInterval(timer);
+  }, [client, arriving]);
 }
 
 export function SourceList({ sources }: { sources: SourceStatus[] }) {
@@ -47,9 +55,11 @@ export function SourceList({ sources }: { sources: SourceStatus[] }) {
             </>
           ) : s.last_run?.status === "failed" ? (
             <span className="problem">
-              Last update failed. {s.last_run.message}
+              {s.last_run.last_success ? "Last update failed." : "The download didn’t finish."} {s.last_run.message}
               {s.last_run.last_success && ` Showing data from ${ago(s.last_run.last_success)}.`}
             </span>
+          ) : s.last_run?.status === "running" ? (
+            <span className="quiet">Being updated in another window or terminal</span>
           ) : s.last_run?.last_success ? (
             <span className="quiet">
               Updated {ago(s.last_run.last_success)}. {number(s.last_run.added)} new,{" "}
@@ -92,5 +102,34 @@ export function DataStatus() {
       </button>
       {sync.error && <p className="problem">{sync.error.message}</p>}
     </Menu>
+  );
+}
+
+/** Until each source has been downloaded in full once, every list is missing records. */
+export function Incomplete() {
+  const { data } = useStatus();
+  const sync = useSync();
+  const missing = (data?.sources ?? []).filter((s) => !s.last_run?.last_success);
+  if (!missing.length) return null;
+  const names = missing.map((s) => s.label).join(" and ");
+  const busy = missing.every((s) => s.progress || s.last_run?.status === "running");
+  return (
+    <div className="banner plain" role="status">
+      <p>
+        {busy
+          ? `Still downloading ${names}. Lists fill in as it arrives.`
+          : `The lists are incomplete: ${names} haven’t been downloaded in full.`}
+      </p>
+      {!busy && (
+        <button
+          type="button"
+          className="button"
+          disabled={sync.isPending}
+          onClick={() => sync.mutate(missing.filter((s) => !s.progress).map((s) => s.key))}
+        >
+          Finish downloading
+        </button>
+      )}
+    </div>
   );
 }

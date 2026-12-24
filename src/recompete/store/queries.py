@@ -8,6 +8,8 @@ import sqlite3
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
+from recompete.store import versions
+
 PAGE_SIZE = 50
 
 NOTICE_LIST = (
@@ -111,6 +113,15 @@ def _page(con, source, columns, where: Where, order: str, page: int, size: int) 
     }
 
 
+def _everything(con: sqlite3.Connection, table: str, f, where_for, total: int) -> dict:
+    """How many records match when fit is ignored, so a search never looks emptier than it is."""
+    if not f.fit or (total and not f.q):
+        return {"everything": None}
+    where = where_for(replace(f, fit=None))
+    count = con.execute(f"SELECT count(*) FROM {table} WHERE {where.sql}", where.args)
+    return {"everything": count.fetchone()[0]}
+
+
 def _match(con: sqlite3.Connection, record_id: str) -> dict:
     row = con.execute(
         "SELECT level, reasons FROM matches WHERE record_id = ?", (record_id,)
@@ -188,7 +199,8 @@ def list_notices(
         "newest": "posted DESC, notices.rowid",
     }[sort]
     source = _joined("notices", f.fit)
-    return _page(con, source, NOTICE_LIST, notice_where(f), order, page, size)
+    found = _page(con, source, NOTICE_LIST, notice_where(f), order, page, size)
+    return found | _everything(con, "notices", f, notice_where, found["total"])
 
 
 def get_notice(con: sqlite3.Connection, notice_id: str) -> dict | None:
@@ -208,12 +220,16 @@ def get_notice(con: sqlite3.Connection, notice_id: str) -> dict | None:
         notice["versions"] = [
             dict(r)
             for r in con.execute(
-                "SELECT id, title, type_label, posted, deadline, url FROM notices "
-                "WHERE solicitation = ? AND agency = ? AND subagency = ? AND id != ? "
-                "ORDER BY posted DESC LIMIT 50",
-                (row["solicitation"], row["agency"], row["subagency"], notice_id),
+                "SELECT id, title, type_label, posted, deadline, url, naics, solicitation "
+                "FROM notices WHERE solicitation = ? AND agency = ? AND subagency = ? "
+                "ORDER BY posted DESC, native_id DESC LIMIT 200",
+                (row["solicitation"], row["agency"], row["subagency"]),
             )
         ]
+        for same in versions.split(notice["versions"]):
+            if any(v["id"] == notice_id for v in same):
+                notice["versions"] = [v for v in same if v["id"] != notice_id][:50]
+                break
     notice["contracts"] = _links(
         con,
         "c.id, c.description, c.psc_label, c.incumbent, c.amount, c.end_date",
@@ -271,7 +287,8 @@ def list_contracts(
         "value": "amount DESC, contracts.rowid",
     }[sort]
     source = _joined("contracts", f.fit)
-    return _page(con, source, CONTRACT_LIST, contract_where(f), order, page, size)
+    found = _page(con, source, CONTRACT_LIST, contract_where(f), order, page, size)
+    return found | _everything(con, "contracts", f, contract_where, found["total"])
 
 
 def contract_timeline(con: sqlite3.Connection, f: ContractFilter) -> list[dict]:

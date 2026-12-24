@@ -3,7 +3,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { type Draft, type Levels, type Preview, type Profile, send } from "../lib/api";
 import { number, parseMoney } from "../lib/format";
 import { link } from "../lib/links";
-import { STATES, STATUSES, statusLabel, useIndustries } from "../lib/profile";
+import { EMPTY, STATES, STATUSES, sameProfile, statusLabel, useIndustries, withSettings } from "../lib/profile";
+import { getUnsaved, setUnsaved } from "../lib/unsaved";
 import { PickMany } from "../ui/Filters";
 
 function useDelayed<T>(value: T, wait: number): T {
@@ -17,16 +18,25 @@ function useDelayed<T>(value: T, wait: number): T {
 
 export function CompanyForm(props: {
   saved: Profile | null;
-  initial: Profile;
+  /** What was on the form before, saved or not. */
+  before: Profile;
   draft: Draft | null;
   onStartOver: () => void;
   onSaved: () => void;
 }) {
   const client = useQueryClient();
   const { data: industries } = useIndustries();
-  const [p, setP] = useState<Profile>(props.initial);
+  // A draft that's already being edited is in `before`, so only a new one is merged.
+  const [{ profile: first, kept }] = useState(() =>
+    props.draft && getUnsaved()?.draft !== props.draft
+      ? withSettings(props.draft.profile, props.before)
+      : { profile: props.before, kept: getUnsaved()?.kept ?? [] },
+  );
+  const [p, setP] = useState<Profile>(first);
+  const [showKept, setShowKept] = useState(kept.length > 0);
   const set = (changes: Partial<Profile>) => setP({ ...p, ...changes });
   const settled = useDelayed(p, 350);
+  const [sizes, setSizes] = useState(0); // starts the size boxes again
   const [unclear, setUnclear] = useState({ min: false, max: false });
   const usable = p.keywords.length > 0 || p.naics.length > 0;
 
@@ -37,8 +47,10 @@ export function CompanyForm(props: {
     retry: false,
   });
   const save = useMutation({
-    mutationFn: () => send<Profile>("PUT", "/api/profile", p),
-    onSuccess: (saved) => {
+    mutationFn: (sent: Profile) => send<Profile>("PUT", "/api/profile", sent),
+    onSuccess: (saved, sent) => {
+      // The server tidies what it saves, so show that unless something changed meanwhile.
+      setP((now) => (now === sent ? saved : now));
       client.setQueryData(["profile"], saved);
       client.invalidateQueries({
         predicate: (q) => ["overview", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
@@ -46,15 +58,9 @@ export function CompanyForm(props: {
       props.onSaved();
     },
   });
-  const pick = (from: Profile) => JSON.stringify(Object.keys(props.initial).filter((k) => k !== "updated").map((k) => from[k as keyof Profile]));
-  const changed = !props.saved || pick(p) !== pick(props.saved);
-
-  useEffect(() => {
-    if (!changed) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [changed]);
+  const changed = !sameProfile(p, props.saved ?? EMPTY);
+  const { draft } = props;
+  useEffect(() => setUnsaved(changed ? { profile: p, draft, kept: showKept ? kept : [] } : null), [changed, p, draft, showKept, kept]);
 
   const counts = preview.data?.keywords ?? {};
   const suggested = (preview.data?.suggested_naics ?? []).filter((c) => !p.naics.includes(c));
@@ -70,6 +76,28 @@ export function CompanyForm(props: {
 
       <div className="form">
         {props.draft && <Evidence draft={props.draft} />}
+        {props.draft && showKept && (
+          <div className="note">
+            <p>
+              <strong>Kept from before:</strong> {kept.join("; ")}.
+            </p>
+            <p>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  const { exclude, statuses, states, min_value, max_value } = props.draft?.profile ?? EMPTY;
+                  set({ exclude, statuses, states, min_value, max_value });
+                  setSizes((n) => n + 1);
+                  setUnclear({ min: false, max: false });
+                  setShowKept(false);
+                }}
+              >
+                Use only what the draft says
+              </button>
+            </p>
+          </div>
+        )}
 
         <Group title="About">
           <label className="field">
@@ -90,7 +118,7 @@ export function CompanyForm(props: {
 
         <Group
           title="Work you would bid on"
-          note="Short phrases a buyer would put in a title. The number is how many titles use each one."
+          note="Short phrases a buyer would put in a title. The number is how many titles use each one. Common other names count too, such as custodial for janitorial."
         >
           <Words
             label="Add a phrase"
@@ -170,7 +198,7 @@ export function CompanyForm(props: {
             />
             <small>Most notices leave the place blank, so the text is checked too. Ones that never say still show, but not as Strong.</small>
           </div>
-          <div className="pair">
+          <div className="pair" key={sizes}>
             <Dollars label="Smallest contract" value={p.min_value} onChange={(min_value, clear) => { set({ min_value }); setUnclear({ ...unclear, min: !clear }); }} />
             <Dollars label="Largest contract" value={p.max_value} onChange={(max_value, clear) => { set({ max_value }); setUnclear({ ...unclear, max: !clear }); }} />
           </div>
@@ -212,7 +240,7 @@ export function CompanyForm(props: {
             type="button"
             className="button primary"
             disabled={!usable || !changed || unclear.min || unclear.max || save.isPending}
-            onClick={() => save.mutate()}
+            onClick={() => save.mutate(p)}
           >
             {save.isPending ? "Saving" : "Save and match"}
           </button>
@@ -227,7 +255,23 @@ export function CompanyForm(props: {
               Saved. <a {...link("/")}>See what fits</a>
             </p>
           ) : (
-            <p className="quiet">{usable ? "Not saved yet" : ""}</p>
+            <p className="quiet">
+              {usable ? "Not saved yet. " : ""}
+              {props.saved && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setP(props.saved ?? EMPTY);
+                    setSizes((n) => n + 1);
+                    setShowKept(false);
+                    props.onSaved();
+                  }}
+                >
+                  Discard changes
+                </button>
+              )}
+            </p>
           )}
         </div>
       </aside>
@@ -396,7 +440,7 @@ function Dollars(props: { label: string; value: number | null; onChange: (value:
           onChange={(e) => {
             setText(e.target.value);
             const value = parseMoney(e.target.value);
-            props.onChange(value ?? null, value !== undefined);
+            props.onChange(value === undefined ? props.value : value, value !== undefined);
           }}
           onBlur={() => {
             const value = parseMoney(text);

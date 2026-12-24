@@ -266,6 +266,11 @@ code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; back
 
 .message { padding: 40px 24px; display: grid; gap: 10px; justify-items: start; }
 .banner { padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--soon); }
+.banner.plain { color: var(--ink); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.banner .button { flex: none; }
+.hidden { padding: 0 24px 10px; color: var(--soft); font-size: 13px; }
+.open .hidden { padding-inline: 16px; }
+.side nav a small { margin-left: 6px; color: var(--soft); font-weight: 400; }
 .welcome { max-width: 600px; padding-top: 12vh; display: grid; gap: 18px; justify-items: start; }
 .welcome h1 { font-size: 28px; }
 .welcome p { font-size: 15px; }
@@ -299,7 +304,8 @@ code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; back
   .popover { position: fixed; inset: auto 12px 12px; width: auto; }
   main > .timeline { margin: 0 16px 12px; padding: 10px 8px 6px; }
   .bar { font-size: 11px; }
-  .listhead, .pages { padding-inline: 16px; }
+  .listhead, .pages, .hidden, .banner { padding-inline: 16px; }
+  .side nav a small { display: none; }
   .records.open { grid-template-columns: minmax(0, 1fr); }
   .detail { position: fixed; inset: 0; z-index: 5; background: var(--panel); }
   article { padding: 20px 16px 40px; }
