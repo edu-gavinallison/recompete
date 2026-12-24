@@ -31,7 +31,7 @@ const FIT: Column<ContractRow> = { label: "Fit", width: "104px", cell: (c) => <F
 const COLUMNS: Column<ContractRow>[] = [
   {
     label: "Work",
-    width: "minmax(0, 1.6fr)",
+    width: "minmax(220px, 1.6fr)",
     cell: (c) => (
       <span className="what">
         <span className="title">{work(c)}</span>
@@ -40,8 +40,8 @@ const COLUMNS: Column<ContractRow>[] = [
       </span>
     ),
   },
-  { label: "Held by", width: "minmax(0, 1fr)", cell: (c) => holder(c) },
-  { label: "Place", width: "84px", cell: (c) => c.state || <span className="quiet">Not stated</span> },
+  { label: "Held by", width: "minmax(0, 1fr)", from: 960, cell: (c) => holder(c) },
+  { label: "Place", width: "84px", from: 1100, cell: (c) => c.state || <span className="quiet">Not stated</span> },
   { label: "Value", width: "88px", end: true, cell: (c) => money(c.amount) },
   { label: "Ends", width: "132px", end: true, cell: (c) => <Ends contract={c} /> },
 ];

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { type Draft, type Levels, type Preview, type Profile, send } from "../lib/api";
-import { number } from "../lib/format";
+import { number, parseMoney } from "../lib/format";
 import { link } from "../lib/links";
 import { STATES, STATUSES, statusLabel, useIndustries } from "../lib/profile";
 import { PickMany } from "../ui/Filters";
@@ -27,6 +27,7 @@ export function CompanyForm(props: {
   const [p, setP] = useState<Profile>(props.initial);
   const set = (changes: Partial<Profile>) => setP({ ...p, ...changes });
   const settled = useDelayed(p, 350);
+  const [unclear, setUnclear] = useState({ min: false, max: false });
   const usable = p.keywords.length > 0 || p.naics.length > 0;
 
   const preview = useQuery({
@@ -132,8 +133,8 @@ export function CompanyForm(props: {
           title="Who can bid"
           note={
             p.statuses.length
-              ? "Contracts reserved for other kinds of business are left out."
-              : "Nothing chosen, so contracts reserved for any kind of business are shown."
+              ? "Open notices reserved for other kinds of business are left out. Contract records don’t say who they were reserved for, so check each recompete."
+              : "Nothing chosen, so notices reserved for any kind of business are shown."
           }
         >
           <div className="checks">
@@ -167,11 +168,11 @@ export function CompanyForm(props: {
               selected={p.states}
               onChange={(states) => set({ states })}
             />
-            <small>Notices that don’t say where the work is still show, because most leave it out.</small>
+            <small>Most notices leave the place blank, so the text is checked too. Ones that never say still show, but not as Strong.</small>
           </div>
           <div className="pair">
-            <Dollars label="Smallest contract" value={p.min_value} onChange={(min_value) => set({ min_value })} />
-            <Dollars label="Largest contract" value={p.max_value} onChange={(max_value) => set({ max_value })} />
+            <Dollars label="Smallest contract" value={p.min_value} onChange={(min_value, clear) => { set({ min_value }); setUnclear({ ...unclear, min: !clear }); }} />
+            <Dollars label="Largest contract" value={p.max_value} onChange={(max_value, clear) => { set({ max_value }); setUnclear({ ...unclear, max: !clear }); }} />
           </div>
           <p className="quiet fine">Size applies to recompetes. Open notices rarely state a value.</p>
         </Group>
@@ -210,7 +211,7 @@ export function CompanyForm(props: {
           <button
             type="button"
             className="button primary"
-            disabled={!usable || !changed || save.isPending}
+            disabled={!usable || !changed || unclear.min || unclear.max || save.isPending}
             onClick={() => save.mutate()}
           >
             {save.isPending ? "Saving" : "Save and match"}
@@ -219,6 +220,8 @@ export function CompanyForm(props: {
             <p className="problem" role="alert">
               {save.error.message}
             </p>
+          ) : unclear.min || unclear.max ? (
+            <p className="problem">Fix the contract size to save.</p>
           ) : !changed ? (
             <p role="status">
               Saved. <a {...link("/")}>See what fits</a>
@@ -377,24 +380,31 @@ function Industries(props: { codes: string[]; names: Record<string, string>; onC
   );
 }
 
-function Dollars(props: { label: string; value: number | null; onChange: (value: number | null) => void }) {
+function Dollars(props: { label: string; value: number | null; onChange: (value: number | null, clear: boolean) => void }) {
   const [text, setText] = useState(props.value === null ? "" : number(props.value));
+  const unclear = parseMoney(text) === undefined;
   return (
     <label className="field">
       <span>{props.label}</span>
       <span className="dollars">
         <input
           className="input"
-          inputMode="numeric"
           placeholder="Any"
           value={text}
+          maxLength={24}
+          aria-invalid={unclear || undefined}
           onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, "").slice(0, 12);
-            setText(digits ? number(Number(digits)) : "");
-            props.onChange(digits ? Number(digits) : null);
+            setText(e.target.value);
+            const value = parseMoney(e.target.value);
+            props.onChange(value ?? null, value !== undefined);
+          }}
+          onBlur={() => {
+            const value = parseMoney(text);
+            if (value != null) setText(number(value));
           }}
         />
       </span>
+      {unclear && <small className="problem">Enter an amount such as 250,000, 250k or 1.5M.</small>}
     </label>
   );
 }
@@ -411,7 +421,9 @@ function Evidence({ draft }: { draft: Draft }) {
         {draft.codes_from_records &&
           " The industry codes are the ones agencies most often use for these phrases."}
         {draft.unproven.length > 0 &&
-          ` ${draft.unproven.length} suggested ${draft.unproven.length === 1 ? "service was" : "services were"} dropped because nothing in the source backed them up.`}
+          ` Dropped because nothing in the source backed them up: ${draft.unproven.join(", ")}. Add their phrases below if they’re right.`}
+        {draft.unproven_certifications.length > 0 &&
+          ` Not ticked, because the source doesn’t say so: ${draft.unproven_certifications.map(statusLabel).join(", ")}.`}
         {draft.clipped && " The source was long, so only the first part was read."}
       </p>
       <ul>

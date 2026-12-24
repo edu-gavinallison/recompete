@@ -109,3 +109,13 @@ def test_local_drafts_take_industry_codes_from_real_records(client, monkeypatch)
     answer = client.post("/api/profile/draft", json=body).json()
     assert answer["profile"]["naics"] == ["541512"]
     assert answer["codes_from_records"]
+
+
+def test_starting_again_updates_the_matches(path, con, load):
+    from recompete.matching.profile import Profile, save
+
+    load([make_notice("a")])
+    with con:
+        save(con, Profile(keywords=["network support"]))
+    with TestClient(create_app(path, {}), base_url="http://localhost") as c:
+        assert c.get("/api/notices", params={"fit": 2}).json()["total"] == 1

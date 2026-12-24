@@ -222,7 +222,7 @@ aside h2:not(:first-child) { margin-top: 24px; }
 .fields { display: grid; gap: 16px; min-width: 0; }
 .field { display: grid; gap: 5px; justify-items: start; }
 .field > span:first-child { font-weight: 500; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .dollars { position: relative; width: 100%; }
 .dollars::before { content: "$"; position: absolute; left: 10px; top: 8px; color: var(--soft); }
 .dollars .input { padding-left: 22px; }

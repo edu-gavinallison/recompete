@@ -35,7 +35,7 @@ const FIT: Column<NoticeRow> = { label: "Fit", width: "104px", cell: (n) => <Fit
 const COLUMNS: Column<NoticeRow>[] = [
   {
     label: "Opportunity",
-    width: "minmax(0, 1fr)",
+    width: "minmax(220px, 1fr)",
     cell: (n) => (
       <span className="what">
         <span className="title">{tidyTitle(n.title)}</span>
@@ -43,9 +43,9 @@ const COLUMNS: Column<NoticeRow>[] = [
       </span>
     ),
   },
-  { label: "Notice", width: "150px", cell: (n) => n.type_label },
-  { label: "Set aside for", width: "170px", cell: (n) => setAside(n) || <span className="quiet">{n.kind === "open" ? "Anyone" : "Not stated"}</span> },
-  { label: "Place", width: "150px", cell: (n) => place(n) || <span className="quiet">Not stated</span> },
+  { label: "Notice", width: "150px", from: 1360, cell: (n) => n.type_label },
+  { label: "Set aside for", width: "170px", from: 960, cell: (n) => setAside(n) || <span className="quiet">{n.kind === "open" ? "Anyone" : "Not stated"}</span> },
+  { label: "Place", width: "150px", from: 1200, cell: (n) => place(n) || <span className="quiet">Not stated</span> },
   { label: "Due", width: "112px", end: true, cell: (n) => <Due notice={n} /> },
 ];
 

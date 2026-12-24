@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
   calm,
-  daysUntil, dueLabel, endLabel, formatDeadline, monthEnd, tidyName, tidyTitle,
+  daysUntil, dueLabel, endLabel, formatDeadline, monthEnd, parseMoney, tidyName, tidyTitle,
 } from "./format";
 
 const today = new Date(2026, 11, 24, 23, 30);
@@ -54,4 +54,13 @@ test("agency acronyms and company endings survive tidying", () => {
     "National Geospatial-Intelligence Agency (NGA)",
   );
   expect(tidyName("ACME SYSTEMS, LLC.")).toBe("Acme Systems, LLC");
+});
+
+test("contract sizes are read the way people write them", () => {
+  expect(parseMoney("1.5M")).toBe(1_500_000);
+  expect(parseMoney("250k")).toBe(250_000);
+  expect(parseMoney("$25,000.50")).toBe(25_001);
+  expect(parseMoney("$1 million")).toBe(1_000_000);
+  expect(parseMoney("  ")).toBeNull();
+  for (const unclear of ["-500", "lots", "1.2.3", "5 apples"]) expect(parseMoney(unclear)).toBeUndefined();
 });

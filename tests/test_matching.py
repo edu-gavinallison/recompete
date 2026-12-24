@@ -3,7 +3,7 @@ from conftest import later, make_contract, make_notice
 from pydantic import ValidationError
 
 from recompete.matching import rules
-from recompete.matching.places import named_states
+from recompete.matching.places import ABROAD, mentioned_states, named_states, stated_places
 from recompete.matching.profile import Profile, save
 from recompete.store import queries
 
@@ -162,3 +162,49 @@ def test_contracts_without_a_state_are_left_out_when_states_are_chosen(con, load
     assert len(rules.match_contracts(con, Profile(**work))) == 2
     found = rules.match_contracts(con, Profile(**work, states=["CO"]))
     assert [m.record_id for m in found] == ["fake-us"]
+
+
+@pytest.mark.parametrize(
+    "title, description, states",
+    [
+        ("Custodial Services for MO015", "", {"MO"}),
+        ("Generator service", "Place of performance: Tinker AFB, OK 73145 USA", {"OK"}),
+        ("Janitorial services, Camp Arifjan, Kuwait", "", {ABROAD}),
+        ("Janitorial services", "Send questions to an office in Dayton, OH 45433.", set()),
+        ("Elevator maintenance, Panama City, FL", "", {"FL"}),
+    ],
+)
+def test_reads_the_place_of_work_from_the_text(title, description, states):
+    assert stated_places(title, description) == states
+
+
+def test_mentions_include_addresses():
+    assert mentioned_states("Mail to Dayton, OH 45433 or Boise, Idaho.") == {"OH", "ID"}
+
+
+def test_place_evidence_limits_how_well_a_notice_fits(con, load):
+    def notice(key, title="Help desk", description="", **values):
+        return make_notice(key, title=title, description=description, naics="541513", **values)
+
+    load(
+        [
+            notice("here", state="OH", country="USA"),
+            notice("said-here", description="Place of performance: Dayton, OH 45433"),
+            notice("mentions-here", description="The office is in Dayton, Ohio."),
+            notice("silent"),
+            notice("mentions-other", description="The office is in Boise, Idaho."),
+            notice("said-other", description="Place of performance: Boise, ID 83702"),
+            notice("abroad", title="Help desk, Kuwait"),
+        ]
+    )
+    work = {"keywords": ["help desk"], "naics": ["541513"]}
+    local = rules.match_notices(con, Profile(**work, states=["OH"]))
+    assert {m.record_id.removeprefix("fake-"): (m.level, m.place) for m in local} == {
+        "here": (3, ""),
+        "said-here": (3, ""),
+        "mentions-here": (3, ""),
+        "silent": (2, "unknown"),
+        "mentions-other": (1, "ID"),
+    }
+    everywhere = rules.match_notices(con, Profile(**work))
+    assert [m.level for m in everywhere] == [3] * 7

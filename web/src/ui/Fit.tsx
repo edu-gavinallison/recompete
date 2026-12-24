@@ -44,6 +44,13 @@ export function WhyItFits({ level, reasons, source }: FitData & { source: "title
             Your industry: <strong>{industries?.[reasons.industry] ?? reasons.industry}</strong>
           </li>
         )}
+        {reasons.place && (
+          <li>
+            {reasons.place === "unknown"
+              ? "It doesn’t say where the work is"
+              : `Rated lower because it doesn’t give a place, and its text mentions ${reasons.place}`}
+          </li>
+        )}
       </ul>
     </section>
   );

@@ -159,3 +159,53 @@ def test_a_draft_with_nothing_to_show_is_explained(monkeypatch):
     answer_with(monkeypatch, services=[])
     with pytest.raises(providers.AIError, match="didn't find any services"):
         drafting.draft(LOCAL, TEXT)
+
+
+def test_a_certification_needs_a_quote_that_says_it(monkeypatch):
+    text = "Alder Grounds is a woman-owned small business. We mow lawns at federal sites."
+    quote = "is a woman-owned small business"
+    answer_with(
+        monkeypatch,
+        name="Alder Grounds",
+        services=[
+            {"name": "Mowing", "quote": "We mow lawns at federal sites", "keywords": ["lawn care"]}
+        ],
+        certifications=[{"status": s, "quote": quote} for s in ("small", "wosb", "sdvosb")],
+    )
+    found = drafting.draft(LOCAL, text)
+    assert found["profile"]["statuses"] == ["small", "wosb"]
+    assert found["unproven_certifications"] == ["sdvosb"]
+
+
+def test_a_real_quote_about_something_else_is_no_evidence(monkeypatch):
+    text = "We can take jobs up to about $1 million. We mow lawns at federal sites."
+    answer_with(
+        monkeypatch,
+        services=[
+            {"name": "Mowing", "quote": "We mow lawns at federal sites", "keywords": ["lawn care"]},
+            {
+                "name": "Cleaning services",
+                "quote": "We can take jobs up to about $1 million",
+                "keywords": ["janitorial services"],
+            },
+        ],
+        certifications=[],
+    )
+    assert drafting.draft(LOCAL, text)["unproven"] == ["Cleaning services"]
+
+
+@pytest.mark.parametrize(
+    "quote, status, proven",
+    [
+        ("We open at 8 a.m. every day", "8a", False),
+        ("An 8(a) certified firm", "8a", True),
+        ("We clean men's and women's restrooms", "wosb", False),
+        ("A women-owned business", "wosb", True),
+        ("We proudly serve veterans", "vosb", False),
+        ("Owned by a Navy veteran", "vosb", True),
+        ("We plant native grasses", "native", False),
+        ("A tribally owned company", "native", True),
+    ],
+)
+def test_which_words_prove_a_certification(quote, status, proven):
+    assert drafting.proves(quote, status) is proven
