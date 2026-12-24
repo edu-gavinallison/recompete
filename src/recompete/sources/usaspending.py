@@ -25,7 +25,7 @@ from recompete.sources.base import USER_AGENT, Progress, Source, SourceError
 
 URL = "https://api.usaspending.gov/api/v2/search/spending_by_award/"
 PAGE_SIZE = 100
-WORKERS = 4
+WORKERS = 8
 FIELDS = [
     "Award ID",
     "Recipient Name",
@@ -51,7 +51,8 @@ class Scope:
 
     days_back: int = 90
     days_ahead: int = 365
-    min_amount: int = 1_000_000
+    # Agencies generally have to advertise work worth more than this.
+    min_amount: int = 25_000
     naics: tuple[str, ...] = ()
     services_only: bool = True
 
@@ -64,12 +65,15 @@ def cursor_date(value: object) -> str:
     return text[:10]
 
 
-def month_slices(start: date, end: date) -> list[tuple[date, date]]:
-    """Split start..end (inclusive) at month boundaries, earliest first."""
+def date_slices(start: date, end: date) -> list[tuple[date, date]]:
+    """Split start..end (inclusive) into half months, earliest first."""
     slices = []
     while start <= end:
-        following = (start.replace(day=1) + timedelta(days=32)).replace(day=1)
-        last = min(end, following - timedelta(days=1))
+        if start.day <= 15:
+            last = start.replace(day=15)
+        else:
+            last = (start.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        last = min(end, last)
         slices.append((start, last))
         start = last + timedelta(days=1)
     return slices
@@ -194,7 +198,7 @@ class UsaSpendingSource(Source):
 
     def fetch(self, progress: Progress) -> Iterator[Contract]:
         today = date.today()
-        slices = month_slices(
+        slices = date_slices(
             today - timedelta(days=self.scope.days_back),
             today + timedelta(days=self.scope.days_ahead),
         )

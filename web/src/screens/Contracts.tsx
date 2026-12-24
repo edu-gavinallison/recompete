@@ -103,7 +103,9 @@ export function Contracts({ facets }: { facets?: Facets }) {
           value={params.get("max_amount") ?? (params.get("min_amount") ? `${params.get("min_amount")}+` : "")}
           options={[
             ["", "Any value"],
-            ["5000000", "Under $5M"],
+            ["250000", "Under $250K"],
+            ["1000000", "Under $1M"],
+            ["1000000+", "$1M and up"],
             ["5000000+", "$5M and up"],
             ["25000000+", "$25M and up"],
             ["100000000+", "$100M and up"],

@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from recompete.sources import SourceError, usaspending
-from recompete.sources.usaspending import Scope, UsaSpendingSource, cursor_date, month_slices
+from recompete.sources.usaspending import Scope, UsaSpendingSource, cursor_date, date_slices
 
 
 def test_cursor_goes_back_as_a_date():
@@ -13,11 +13,13 @@ def test_cursor_goes_back_as_a_date():
     assert cursor_date("2027-06-01") == "2027-06-01"
 
 
-def test_month_slices_cover_every_day_once():
-    slices = month_slices(date(2026, 11, 15), date(2027, 1, 10))
+def test_date_slices_cover_every_day_once():
+    slices = date_slices(date(2026, 11, 15), date(2027, 1, 10))
     assert slices == [
-        (date(2026, 11, 15), date(2026, 11, 30)),
-        (date(2026, 12, 1), date(2026, 12, 31)),
+        (date(2026, 11, 15), date(2026, 11, 15)),
+        (date(2026, 11, 16), date(2026, 11, 30)),
+        (date(2026, 12, 1), date(2026, 12, 15)),
+        (date(2026, 12, 16), date(2026, 12, 31)),
         (date(2027, 1, 1), date(2027, 1, 10)),
     ]
 
@@ -84,3 +86,14 @@ def test_server_trouble_is_retried_then_reported(monkeypatch):
     monkeypatch.setattr(usaspending.time, "sleep", lambda _: None)
     with pytest.raises(SourceError, match="HTTP 503"):
         fetch(lambda _: httpx.Response(503), days_back=0, days_ahead=1)
+
+
+def test_small_contracts_are_asked_for():
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content)["filters"]["award_amounts"])
+        return httpx.Response(200, json={"results": [], "page_metadata": {"hasNext": False}})
+
+    fetch(handler, days_back=0, days_ahead=1)
+    assert asked[0] == [{"lower_bound": 25_000}]

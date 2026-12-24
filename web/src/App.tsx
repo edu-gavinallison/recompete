@@ -25,9 +25,9 @@ function Welcome() {
     <div className="page welcome">
       <h1>Download the public data to begin</h1>
       <p>
-        Recompete keeps its own copy on this computer: every active notice on SAM.gov, and the larger federal
-        service contracts that end within the next year. Notices take a minute or two. Contracts take 10
-        minutes or more, and you can use the app while they arrive.
+        Recompete keeps its own copy on this computer: every active notice on SAM.gov, and federal service
+        contracts worth $25,000 or more that end within the next year. Notices take a minute or two. Contracts take
+        about 30 minutes, and you can use the app while they arrive.
       </p>
       <SourceList sources={sources} />
       <button

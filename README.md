@@ -18,8 +18,10 @@ You need [uv](https://docs.astral.sh/uv/) and Node 22 or newer.
 ## What it covers
 
 - **SAM.gov notices:** everything in the daily public file.
-- **USAspending contracts:** service contracts worth $1 million or more that
+- **USAspending contracts:** service contracts worth $25,000 or more that
   ended in the last 90 days or end in the next year, for every federal agency.
+  That's about 170,000 contracts. They take around 30 minutes to download, and
+  you can use the app meanwhile.
 
 End dates are current ones. Option years that haven't been used yet can push
 them back, so check a contract's record before planning around its date.
