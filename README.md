@@ -14,7 +14,7 @@ You need:
 
 - [Git](https://git-scm.com/downloads), [uv](https://docs.astral.sh/uv/) and
   [Node](https://nodejs.org/) 22 or newer
-- About 1.5 GB of free disk space while it downloads, and about 550 MB after
+- About 1.5 GB of free disk space while it downloads, and about 700 MB after
 
 Run these one at a time. They work on Mac, Linux and Windows:
 
