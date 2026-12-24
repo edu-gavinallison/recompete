@@ -1,9 +1,10 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from conftest import later, make_contract, make_notice
 
-from recompete.sources import SourceError
+from recompete.models import Contract
+from recompete.sources import Source, SourceError
 from recompete.store import db
 from recompete.store import queries as q
 
@@ -82,8 +83,9 @@ def test_open_means_you_can_still_bid(load, con):
             make_notice("early", kind="early", deadline_utc=""),
         ]
     )
-    assert notices(con) == ["fake-live"]
+    assert notices(con, stage="open") == ["fake-live"]
     assert notices(con, stage="early") == ["fake-early"]
+    assert set(notices(con)) == {"fake-live", "fake-early"}
     assert notices(con, due_within=5) == []
 
 
@@ -146,3 +148,92 @@ def test_starting_up_leaves_a_live_sync_alone(path, con):
     db.initialise(path)
     rows = con.execute("SELECT status FROM sync_runs ORDER BY id").fetchall()
     assert [r["status"] for r in rows] == ["failed", "running"]
+
+
+class ChangingSource(Source):
+    """Contracts from a source that can also report only what changed."""
+
+    key, label, record, scope_id = "fake", "Fake", Contract, "wide"
+
+    def __init__(self, records, changes=(), scope="wide"):
+        self.records, self.changes, self.scope_id = records, changes, scope
+        self.since = None
+
+    def fetch(self, progress):
+        yield from self.records
+
+    def fetch_changes(self, progress, since):
+        self.since = since
+        yield from self.changes
+
+    def end_dates(self):
+        return date(2027, 1, 1), date(2027, 12, 31)
+
+
+def update(path, source, **options):
+    return db.sync(path, source, lambda *_: None, **options)
+
+
+def test_later_updates_only_fetch_changes(path, con):
+    update(path, ChangingSource([make_contract("a"), make_contract("b"), make_contract("c")]))
+    source = ChangingSource(
+        [],
+        [
+            make_contract("a", amount=5.0),
+            make_contract("b", end_date="2030-01-01"),  # extended out of range
+            make_contract("d"),
+            make_contract("e", end_date="2030-01-01"),  # never in range
+        ],
+    )
+    result = update(path, source)
+    assert source.since == datetime.now(UTC).date()
+    assert (result.added, result.changed, result.removed) == (1, 2, 1)
+    assert sorted(contracts(con)) == ["fake-a", "fake-c", "fake-d"]
+
+
+def test_everything_is_fetched_when_asked_or_when_coverage_changed(path):
+    records = [make_contract("a")]
+    update(path, ChangingSource(records))
+    wider = ChangingSource(records, scope="wider")
+    update(path, wider)
+    assert wider.since is None
+    asked = ChangingSource(records, scope="wider")
+    update(path, asked, everything=True)
+    assert asked.since is None
+
+
+def test_everything_is_fetched_again_after_a_month(path, con):
+    update(path, ChangingSource([make_contract("a")]))
+    with con:
+        con.execute("UPDATE sync_runs SET started = '2020-01-01T00:00:00Z'")
+    source = ChangingSource([make_contract("a")])
+    update(path, source)
+    assert source.since is None
+
+
+def test_a_full_download_drops_contracts_no_longer_listed(path, con):
+    update(path, ChangingSource([make_contract("a"), make_contract("b", description="ROOFING")]))
+    update(path, ChangingSource([make_contract("a")]), everything=True)
+    assert contracts(con) == ["fake-a"]
+    assert contracts(con, q="roofing") == []
+
+
+def test_a_cut_off_download_drops_nothing(path, con):
+    update(path, ChangingSource([make_contract(x) for x in "abc"]))
+    with pytest.raises(SourceError, match="nothing was removed"):
+        update(path, ChangingSource([make_contract("a")]), everything=True)
+    assert len(contracts(con)) == 3
+
+
+def test_databases_from_earlier_versions_are_upgraded(path, con):
+    with con:
+        con.execute("DROP TABLE sync_runs")
+        con.execute(
+            "CREATE TABLE sync_runs (id INTEGER PRIMARY KEY, source TEXT NOT NULL, "
+            "started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,  -- running, done\n"
+            "message TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0, "
+            "changed INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, "
+            "total INTEGER NOT NULL DEFAULT 0\n)"
+        )
+    db.initialise(path)
+    update(path, ChangingSource([make_contract("a")]))

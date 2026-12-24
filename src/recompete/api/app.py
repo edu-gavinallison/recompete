@@ -12,11 +12,17 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from recompete import __version__
+from recompete.ai import drafting, providers, reading
+from recompete.matching import profile as profiles
+from recompete.matching import rules
 from recompete.sources import SOURCES, Source, SourceError
 from recompete.store import db, queries
 
@@ -25,6 +31,16 @@ log = logging.getLogger("recompete")
 Many = Annotated[list[str], Query(default_factory=list, max_length=60)]
 Page = Annotated[int, Query(ge=1, le=10_000)]
 Days = Annotated[int | None, Query(ge=0, le=3650)]
+Fit = Annotated[int | None, Query(ge=1, le=3, description="3 strong, 2 good, 1 possible")]
+
+
+class WebsiteRequest(BaseModel):
+    address: str = Field(min_length=3, max_length=500)
+
+
+class DraftRequest(BaseModel):
+    text: str = Field(min_length=reading.ENOUGH, max_length=2_000_000)
+    model: str = Field(max_length=200)
 
 
 class SyncManager:
@@ -49,6 +65,12 @@ class SyncManager:
 
         try:
             db.sync(self.path, self.sources[key], progress)
+            progress("Matching to your profile", None)
+            con = db.connect(self.path)
+            try:
+                rules.refresh(con)
+            finally:
+                con.close()
         except SourceError as err:
             log.warning("%s: %s", key, err)
         except Exception:
@@ -75,12 +97,13 @@ def notice_filter(
     set_aside: Many,
     naics: Many,
     q: Annotated[str, Query(max_length=300)] = "",
-    stage: Literal["open", "early", "award", "all"] = "open",
+    stage: Literal["live", "open", "early", "award", "all"] = "live",
     due_within: Days = None,
     posted_within: Days = None,
+    fit: Fit = None,
 ) -> queries.NoticeFilter:
     return queries.NoticeFilter(
-        q, stage, agency, state, set_aside, naics, due_within, posted_within
+        q, stage, agency, state, set_aside, naics, due_within, posted_within, fit
     )
 
 
@@ -93,9 +116,10 @@ def contract_filter(
     max_amount: float | None = None,
     ends_from: date | None = None,
     ends_to: date | None = None,
+    fit: Fit = None,
 ) -> queries.ContractFilter:
     return queries.ContractFilter(
-        q, agency, state, naics, min_amount, max_amount, ends_from, ends_to
+        q, agency, state, naics, min_amount, max_amount, ends_from, ends_to, fit
     )
 
 
@@ -117,6 +141,17 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         ) not in ("same-origin", "none"):
             return JSONResponse({"detail": "Request came from another site."}, 403)
         return await call_next(request)
+
+    @app.exception_handler(reading.ReadError)
+    @app.exception_handler(providers.AIError)
+    async def explained(_: Request, err: Exception):
+        """These messages are written for the person using the app."""
+        return JSONResponse({"detail": str(err)}, 422)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, err: RequestValidationError):
+        message = str(err.errors()[0]["msg"]).removeprefix("Value error, ")
+        return JSONResponse({"detail": message}, 422)
 
     app.state.path = path
 
@@ -150,7 +185,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     def notices(
         con: Con,
         f: Annotated[queries.NoticeFilter, Depends(notice_filter)],
-        sort: Literal["deadline", "newest"] = "deadline",
+        sort: Literal["fit", "deadline", "newest"] = "deadline",
         page: Page = 1,
     ) -> dict:
         return queries.list_notices(con, f, sort, page)
@@ -166,7 +201,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     def contracts(
         con: Con,
         f: Annotated[queries.ContractFilter, Depends(contract_filter)],
-        sort: Literal["ending", "value"] = "ending",
+        sort: Literal["fit", "ending", "value"] = "ending",
         page: Page = 1,
     ) -> dict:
         return queries.list_contracts(con, f, sort, page)
@@ -183,6 +218,60 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         if found is None:
             raise HTTPException(404, "That contract isn't in your database.")
         return found
+
+    @app.get("/api/overview")
+    def overview(con: Con, fit: Annotated[int, Query(ge=1, le=3)] = 2) -> dict:
+        return queries.overview(con, fit)
+
+    @app.get("/api/profile")
+    def read_profile(con: Con) -> dict | None:
+        return profiles.load(con)
+
+    @app.put("/api/profile")
+    def save_profile(con: Con, profile: profiles.Profile) -> dict:
+        if not profile.keywords and not profile.naics:
+            raise HTTPException(422, "Add at least one keyword or industry code.")
+        with con:
+            profiles.save(con, profile)
+        rules.refresh(con)
+        return profiles.load(con)
+
+    @app.post("/api/profile/preview")
+    def preview_profile(con: Con, profile: profiles.Profile) -> dict:
+        return rules.preview(con, profile)
+
+    @app.post("/api/profile/read-website")
+    def read_website(request: WebsiteRequest) -> reading.Reading:
+        return reading.read_website(request.address)
+
+    @app.post("/api/profile/read-document")
+    async def read_document(
+        request: Request, name: Annotated[str, Query(max_length=300)]
+    ) -> reading.Reading:
+        body = bytearray()
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > reading.MAX_BYTES:
+                raise HTTPException(413, "Use a file under 15 MB.")
+        return await run_in_threadpool(reading.read_document, name, bytes(body))
+
+    @app.post("/api/profile/draft")
+    def draft_profile(request: DraftRequest, con: Con) -> dict:
+        model = providers.find(request.model)
+        draft = drafting.draft(model, request.text)
+        if model.local:
+            # Small models make up industry codes. Use the ones agencies put on this kind of work.
+            wanted = profiles.Profile.model_validate({"keywords": draft["profile"]["keywords"]})
+            draft["profile"]["naics"] = rules.preview(con, wanted)["suggested_naics"]
+        return {**draft, "codes_from_records": model.local}
+
+    @app.get("/api/ai")
+    def ai() -> dict:
+        return providers.available()
+
+    @app.get("/api/industries")
+    def industries() -> dict[str, str]:
+        return profiles.industries()
 
     @app.get("/api/{rest:path}", include_in_schema=False)
     def unknown(rest: str):

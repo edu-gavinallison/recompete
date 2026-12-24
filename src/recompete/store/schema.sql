@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   status TEXT NOT NULL,  -- running, done, failed
   message TEXT NOT NULL DEFAULT '',
   added INTEGER NOT NULL DEFAULT 0, changed INTEGER NOT NULL DEFAULT 0,
-  removed INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0
+  removed INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0,
+  -- What the run covered, and whether it fetched everything or only changes.
+  scope TEXT NOT NULL DEFAULT '', complete INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS notices_fts USING fts5(
@@ -80,6 +82,12 @@ CREATE TRIGGER IF NOT EXISTS contracts_ai AFTER INSERT ON contracts BEGIN
   VALUES (new.rowid, new.description, new.incumbent, new.award_id, new.agency, new.subagency,
     new.funding_agency, new.funding_subagency, new.naics_label, new.psc_label);
 END;
+CREATE TRIGGER IF NOT EXISTS contracts_ad AFTER DELETE ON contracts BEGIN
+  INSERT INTO contracts_fts (contracts_fts, rowid, description, incumbent, award_id, agency,
+    subagency, funding_agency, funding_subagency, naics_label, psc_label)
+  VALUES ('delete', old.rowid, old.description, old.incumbent, old.award_id, old.agency,
+    old.subagency, old.funding_agency, old.funding_subagency, old.naics_label, old.psc_label);
+END;
 CREATE TRIGGER IF NOT EXISTS contracts_au
 AFTER UPDATE OF description, incumbent, award_id, agency, subagency, funding_agency,
   funding_subagency, naics_label, psc_label ON contracts BEGIN
@@ -92,3 +100,16 @@ AFTER UPDATE OF description, incumbent, award_id, agency, subagency, funding_age
   VALUES (new.rowid, new.description, new.incumbent, new.award_id, new.agency, new.subagency,
     new.funding_agency, new.funding_subagency, new.naics_label, new.psc_label);
 END;
+
+-- One row: what the user's company does, as JSON.
+CREATE TABLE IF NOT EXISTS profile (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  data TEXT NOT NULL, updated TEXT NOT NULL
+);
+-- How each record fits that profile. Rebuilt whenever the profile or data changes.
+CREATE TABLE IF NOT EXISTS matches (
+  record_id TEXT PRIMARY KEY,
+  level INTEGER NOT NULL,  -- 3 strong, 2 good, 1 possible
+  hits INTEGER NOT NULL,
+  reasons TEXT NOT NULL
+) WITHOUT ROWID;

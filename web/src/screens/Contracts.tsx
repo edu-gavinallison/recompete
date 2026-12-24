@@ -2,14 +2,40 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { type Contract, type ContractRow, type Facets, get, type Month, type Page } from "../lib/api";
 import {
-  daysUntil, endLabel, formatDate, localDate, money, monthEnd, renewalSignal, tidyName,
+  calm, daysUntil, endLabel, formatDate, localDate, money, monthEnd, renewalSignal, shortDate, tidyName,
 } from "../lib/format";
 import { SECTORS } from "../lib/sectors";
 import { apiParams, useUrl } from "../lib/url";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
-import { Facts, Split } from "../ui/Split";
-import { Stub } from "../ui/Stub";
+import { Fit, WhyItFits } from "../ui/Fit";
+import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
+import { Show, useShow } from "../ui/Show";
 import { Timeline } from "../ui/Timeline";
+
+const work = (c: ContractRow) => calm(c.excerpt) || tidyName(c.psc_label) || "No description published";
+const holder = (c: ContractRow | Contract) => tidyName(c.incumbent) || "Company not listed";
+const Ends = ({ contract: c }: { contract: ContractRow | Contract }) => {
+  const days = daysUntil(c.end_date);
+  return <When date={shortDate(c.end_date)} note={endLabel(days)} tone={days >= 0 && days <= 30 ? "near" : ""} />;
+};
+
+const FIT: Column<ContractRow> = { label: "Fit", width: "104px", cell: (c) => <Fit level={c.level} /> };
+const COLUMNS: Column<ContractRow>[] = [
+  {
+    label: "Work",
+    width: "minmax(0, 1.6fr)",
+    cell: (c) => (
+      <span className="what">
+        <span className="title">{work(c)}</span>
+        <small>{c.subagency || c.agency}</small>
+      </span>
+    ),
+  },
+  { label: "Held by", width: "minmax(0, 1fr)", cell: (c) => holder(c) },
+  { label: "Place", width: "84px", cell: (c) => c.state || <span className="quiet">Not stated</span> },
+  { label: "Value", width: "88px", end: true, cell: (c) => money(c.amount) },
+  { label: "Ends", width: "132px", end: true, cell: (c) => <Ends contract={c} /> },
+];
 
 const today = () => {
   const d = new Date();
@@ -19,7 +45,11 @@ const today = () => {
 export function Contracts({ facets }: { facets?: Facets }) {
   const { params, update } = useUrl();
   const month = params.get("month");
-  const query = apiParams(params, "month");
+  const { fit, hasProfile } = useShow();
+  const sort = params.get("sort") ?? (fit ? "fit" : "ending");
+  const query = apiParams(params, "month", "show");
+  query.set("sort", sort);
+  if (fit) query.set("fit", String(fit));
   // Start from today unless a month is picked; past months stay on the timeline.
   query.set("ends_from", month ? `${month}-01` : today());
   if (month) query.set("ends_to", monthEnd(month));
@@ -29,7 +59,8 @@ export function Contracts({ facets }: { facets?: Facets }) {
     queryFn: () => get<Page<ContractRow>>("/api/contracts", query),
     placeholderData: keepPreviousData,
   });
-  const shape = apiParams(params, "month", "page", "sort");
+  const shape = apiParams(params, "month", "page", "sort", "show");
+  if (fit) shape.set("fit", String(fit));
   const timeline = useQuery({
     queryKey: ["timeline", shape.toString()],
     queryFn: () => get<Month[]>("/api/contracts/timeline", shape),
@@ -43,6 +74,10 @@ export function Contracts({ facets }: { facets?: Facets }) {
 
   return (
     <>
+      <div className="pagehead listing">
+        <h1>Recompetes</h1>
+        <Show />
+      </div>
       <div className="filters">
         <SearchBox value={params.get("q") ?? ""} label="Search contracts and companies" onChange={search} />
         <PickMany
@@ -68,7 +103,9 @@ export function Contracts({ facets }: { facets?: Facets }) {
           value={params.get("max_amount") ?? (params.get("min_amount") ? `${params.get("min_amount")}+` : "")}
           options={[
             ["", "Any value"],
-            ["5000000", "Under $5M"],
+            ["250000", "Under $250K"],
+            ["1000000", "Under $1M"],
+            ["1000000+", "$1M and up"],
             ["5000000+", "$5M and up"],
             ["25000000+", "$25M and up"],
             ["100000000+", "$100M and up"],
@@ -81,10 +118,10 @@ export function Contracts({ facets }: { facets?: Facets }) {
           }
         />
       </div>
-      {timeline.data && timeline.data.length > 0 && (
+      {timeline.data && timeline.data.length > 0 && !params.has("id") && (
         <Timeline months={timeline.data} selected={month} onSelect={(m) => filter({ month: m })} />
       )}
-      <Split
+      <Records
         items={list.data?.items}
         total={list.data?.total ?? 0}
         pageSize={list.data?.page_size ?? 50}
@@ -95,46 +132,46 @@ export function Contracts({ facets }: { facets?: Facets }) {
         sort={
           <PickOne
             name="Sort"
-            value={params.get("sort") ?? "ending"}
+            value={sort}
             options={[
+              ...(fit ? ([["fit", "Best fit"]] as [string, string][]) : []),
               ["ending", "Ending soonest"],
               ["value", "Highest value"],
             ]}
-            onChange={(v) => filter({ sort: v === "ending" ? null : v })}
+            onChange={(v) => filter({ sort: v === (fit ? "fit" : "ending") ? null : v })}
           />
         }
         empty={
           <div className="message">
             <h2>No contracts match</h2>
-            <p>Remove a filter or pick another month to see more.</p>
+            <p>
+              Remove a filter or pick another month to see more.
+              {hasProfile && fit && " “Include possible” above shows looser matches."}
+            </p>
             <button type="button" className="button" onClick={() => (window.location.href = "/recompetes")}>
               Clear filters
             </button>
           </div>
         }
-        row={(c) => <Row contract={c} />}
+        columns={fit ? [FIT, ...COLUMNS] : COLUMNS}
+        compact={(c) => <Compact contract={c} />}
         detail={(id) => <Detail id={id} />}
       />
     </>
   );
 }
 
-function Row({ contract: c }: { contract: ContractRow }) {
+function Compact({ contract: c }: { contract: ContractRow }) {
   return (
     <>
-      <Stub date={c.end_date} soon={30} near={90} />
-      <span className="body">
-        <span className="title split-title">
-          <span>{tidyName(c.incumbent) || "Company not listed"}</span>
-          <span className="amount">{money(c.amount)}</span>
-        </span>
-        <span className="line what">{c.excerpt || c.psc_label}</span>
-        <span className="line quiet">
-          <span>{endLabel(daysUntil(c.end_date))}</span>
-          <span>{c.subagency || c.agency}</span>
-          {c.state && <span>{c.state}</span>}
-        </span>
+      <span className="what">
+        <span className="title">{work(c)}</span>
+        <small>
+          {holder(c)}, {money(c.amount)}
+        </small>
+        {c.level && <Fit level={c.level} />}
       </span>
+      <Ends contract={c} />
     </>
   );
 }
@@ -168,52 +205,45 @@ function Detail({ id }: { id: string }) {
     queryKey: ["contract", id],
     queryFn: () => get<Contract>(`/api/contracts/${encodeURIComponent(id)}`),
   });
-  if (error) {
-    return (
-      <div className="message" role="alert">
-        <h2>This contract didn’t load</h2>
-        <p>{error.message}</p>
-        <button type="button" className="button" onClick={() => refetch()}>
-          Try again
-        </button>
-      </div>
-    );
-  }
+  if (error) return <LoadProblem what="This contract" error={error} onRetry={() => refetch()} />;
   if (!c) return <div className="message">Loading</div>;
   const signal = renewalSignal(c.end_date, c.last_modified);
   const paidByOther = c.funding_agency && c.funding_agency !== c.agency;
+  const both = (one: string, two: string) => [one, two !== one && two].filter(Boolean).join(", ");
   return (
     <article>
-      <h1>{tidyName(c.incumbent) || "Company not listed"}</h1>
-      <p className="lede">
-        {money(c.amount)} with {c.subagency || c.agency}
-      </p>
-      <Term contract={c} />
-      {signal && <p className="note">{signal}.</p>}
-      <a className="button primary" href={c.url} target="_blank" rel="noreferrer">
-        Open on USAspending
-      </a>
+      <div className="heading">
+        <h1 className="long">{calm(c.description) || tidyName(c.psc_label)}</h1>
+        <p className="quiet">{both(c.agency, c.subagency)}</p>
+      </div>
       <Facts
+        className="key"
         items={[
-          ["Contract number", c.award_id],
-          ["Awarded by", [c.agency, c.subagency !== c.agency && c.subagency].filter(Boolean).join(", ")],
-          [
-            "Paid for by",
-            paidByOther &&
-              [c.funding_agency, c.funding_subagency !== c.funding_agency && c.funding_subagency]
-                .filter(Boolean)
-                .join(", "),
-          ],
-          ["Contract type", tidyName(c.award_type)],
+          ["Held by", holder(c)],
+          ["Value", money(c.amount)],
           ["Place of work", c.state || "Not stated"],
-          ["Industry", c.naics && `${tidyName(c.naics_label)} (${c.naics})`],
-          ["Service", c.psc && `${tidyName(c.psc_label)} (${c.psc})`],
-          ["Last edited", formatDate(c.last_modified)],
         ]}
       />
+      <Term contract={c} />
+      {signal && <p className="note">{signal}.</p>}
+      <WhyItFits level={c.level} reasons={c.reasons} source="description" />
+      <div className="actions">
+        <a className="button primary" href={c.url} target="_blank" rel="noreferrer">
+          Open on USAspending
+        </a>
+      </div>
       <section>
-        <h2>Description</h2>
-        <p className="prose">{c.description || "No description was published."}</p>
+        <h2>Details</h2>
+        <Facts
+          items={[
+            ["Contract number", c.award_id],
+            ["Paid for by", paidByOther && both(c.funding_agency, c.funding_subagency)],
+            ["Contract type", tidyName(c.award_type)],
+            ["Industry", c.naics && `${tidyName(c.naics_label)} (${c.naics})`],
+            ["Service", c.psc && `${tidyName(c.psc_label)} (${c.psc})`],
+            ["Last edited", formatDate(c.last_modified)],
+          ]}
+        />
       </section>
     </article>
   );

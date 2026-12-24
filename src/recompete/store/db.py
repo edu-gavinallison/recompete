@@ -6,7 +6,7 @@ import os
 import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, fields
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from importlib import resources
 from itertools import islice
 from pathlib import Path
@@ -17,6 +17,8 @@ from recompete.models import Contract, Notice
 from recompete.sources.base import Progress, Source, SourceError
 
 BATCH = 1000
+# Quick updates can miss a correction, so fetch everything again this often.
+COMPLETE_EVERY = timedelta(days=30)
 
 # Changes to these are recorded, because a bidder would want to know.
 TRACKED = ("title", "type_label", "deadline", "set_aside", "naics", "description")
@@ -46,6 +48,10 @@ def initialise(path: Path | str) -> None:
         con.executescript(
             resources.files("recompete.store").joinpath("schema.sql").read_text("utf-8")
         )
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(sync_runs)")}
+        if "scope" not in columns:  # made by an earlier version
+            con.execute("ALTER TABLE sync_runs ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
+            con.execute("ALTER TABLE sync_runs ADD COLUMN complete INTEGER NOT NULL DEFAULT 1")
         # A run this old belongs to a process that has gone away. Newer ones may
         # be another copy of Recompete still working.
         con.execute(
@@ -79,8 +85,14 @@ def _chunks(records: Iterable, size: int) -> Iterator[list]:
 class Writer:
     """Saves one source's records, noting what is new and what changed."""
 
-    def __init__(self, con: sqlite3.Connection, record: type, run: int):
-        self.con, self.run = con, run
+    def __init__(
+        self,
+        con: sqlite3.Connection,
+        record: type,
+        run: int,
+        end_dates: tuple[date, date] | None = None,
+    ):
+        self.con, self.run, self.end_dates = con, run, end_dates
         self.table = "notices" if record is Notice else "contracts"
         self.columns = [f.name for f in fields(record)]
         self.at = now()
@@ -108,6 +120,10 @@ class Writer:
         for key, record in incoming.items():
             values = asdict(record)
             old = existing.get(key)
+            if old is None and self.end_dates:
+                first, last = self.end_dates
+                if not first.isoformat() <= record.end_date <= last.isoformat():
+                    continue
             stamped = values | {
                 "id": key,
                 "first_seen": self.at,
@@ -153,6 +169,44 @@ def _retire_missing(con: sqlite3.Connection, source: str, run: int, total: int) 
     return before
 
 
+def _drop_contracts(
+    con: sqlite3.Connection, source: Source, run: int, complete: bool, total: int
+) -> int:
+    """Remove contracts that ended too long ago, moved out of range or are no longer listed."""
+    gone, args = [], [source.key]
+    if bounds := source.end_dates():
+        gone.append("end_date < ? OR end_date > ?")
+        args += [d.isoformat() for d in bounds]
+    if complete and source.scope_id:
+        missing = con.execute(
+            "SELECT count(*) FROM contracts WHERE source = ? AND last_run != ?", (source.key, run)
+        ).fetchone()[0]
+        if missing > total:
+            raise SourceError("Far fewer contracts arrived than last time, so nothing was removed.")
+        gone.append("last_run != ?")
+        args.append(run)
+    if not gone:
+        return 0
+    return con.execute(
+        f"DELETE FROM contracts WHERE source = ? AND ({' OR '.join(gone)})", args
+    ).rowcount
+
+
+def _changes_since(con: sqlite3.Connection, source: Source) -> date | None:
+    """The day to fetch changes from, or None when everything has to be fetched."""
+    if not source.scope_id:
+        return None
+    last_complete, last = con.execute(
+        "SELECT max(CASE WHEN complete THEN started END), max(started) FROM sync_runs "
+        "WHERE source = ? AND status = 'done' AND scope = ?",
+        (source.key, source.scope_id),
+    ).fetchone()
+    if not last_complete:
+        return None
+    age = datetime.now(UTC) - datetime.fromisoformat(last_complete)
+    return datetime.fromisoformat(last).date() if age < COMPLETE_EVERY else None
+
+
 def _mark_latest(con: sqlite3.Connection, source: str) -> None:
     """Amendments are posted as new notices; keep only the newest in listings."""
     con.execute(
@@ -170,25 +224,30 @@ def _mark_latest(con: sqlite3.Connection, source: str) -> None:
     )
 
 
-def sync(path: Path | str, source: Source, progress: Progress) -> Result:
-    """Fetch everything from one source and save it."""
+def sync(path: Path | str, source: Source, progress: Progress, everything: bool = False) -> Result:
+    """Update one source: only what changed when that's possible, otherwise all of it."""
     con = connect(path)
     result = Result()
+    since = None if everything else _changes_since(con, source)
     run = con.execute(
-        "INSERT INTO sync_runs (source, started, status) VALUES (?, ?, 'running')",
-        (source.key, now()),
+        "INSERT INTO sync_runs (source, started, status, scope, complete) "
+        "VALUES (?, ?, 'running', ?, ?)",
+        (source.key, now(), source.scope_id, since is None),
     ).lastrowid
     con.commit()
     status, message = "failed", ""
     try:
-        writer = Writer(con, source.record, run)
-        for chunk in _chunks(source.fetch(progress), BATCH):
+        writer = Writer(con, source.record, run, source.end_dates())
+        records = source.fetch(progress) if since is None else source.fetch_changes(progress, since)
+        for chunk in _chunks(records, BATCH):
             writer.save(chunk, result)
         with con:
             if source.full_snapshot:
                 result.removed = _retire_missing(con, source.key, run, result.total)
             if source.record is Notice:
                 _mark_latest(con, source.key)
+            else:
+                result.removed = _drop_contracts(con, source, run, since is None, result.total)
         con.execute("ANALYZE")
         status = "done"
         return result

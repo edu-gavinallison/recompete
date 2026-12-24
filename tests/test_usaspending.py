@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from recompete.sources import SourceError, usaspending
-from recompete.sources.usaspending import Scope, UsaSpendingSource, cursor_date, month_slices
+from recompete.sources.usaspending import Scope, UsaSpendingSource, cursor_date, date_slices
 
 
 def test_cursor_goes_back_as_a_date():
@@ -13,11 +13,13 @@ def test_cursor_goes_back_as_a_date():
     assert cursor_date("2027-06-01") == "2027-06-01"
 
 
-def test_month_slices_cover_every_day_once():
-    slices = month_slices(date(2026, 11, 15), date(2027, 1, 10))
+def test_date_slices_cover_every_day_once():
+    slices = date_slices(date(2026, 11, 15), date(2027, 1, 10))
     assert slices == [
-        (date(2026, 11, 15), date(2026, 11, 30)),
-        (date(2026, 12, 1), date(2026, 12, 31)),
+        (date(2026, 11, 15), date(2026, 11, 15)),
+        (date(2026, 11, 16), date(2026, 11, 30)),
+        (date(2026, 12, 1), date(2026, 12, 15)),
+        (date(2026, 12, 16), date(2026, 12, 31)),
         (date(2027, 1, 1), date(2027, 1, 10)),
     ]
 
@@ -84,3 +86,51 @@ def test_server_trouble_is_retried_then_reported(monkeypatch):
     monkeypatch.setattr(usaspending.time, "sleep", lambda _: None)
     with pytest.raises(SourceError, match="HTTP 503"):
         fetch(lambda _: httpx.Response(503), days_back=0, days_ahead=1)
+
+
+def test_small_contracts_are_asked_for():
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content)["filters"]["award_amounts"])
+        return httpx.Response(200, json={"results": [], "page_metadata": {"hasNext": False}})
+
+    fetch(handler, days_back=0, days_ahead=1)
+    assert asked[0] == [{"lower_bound": 25_000}]
+
+
+def test_changes_ask_for_recent_days_late_defense_days_and_the_new_edge():
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"results": [], "page_metadata": {"hasNext": False}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    today = date.today()
+    since = today - timedelta(days=2)
+    list(UsaSpendingSource(Scope(), client).fetch_changes(lambda *_: None, since))
+
+    def modified(defense):
+        return {
+            f["time_period"][0]["start_date"]
+            for f in (a["filters"] for a in asked)
+            if "date_type" in f["time_period"][0] and ("agencies" in f) == defense
+        }
+
+    def ago(*days):
+        return {(today - timedelta(days=d)).isoformat() for d in days}
+
+    assert modified(defense=False) == ago(*range(7))
+    assert modified(defense=True) == ago(*range(89, 97))
+    edges = [a for a in asked if "date_type" not in a["filters"]["time_period"][0]]
+    assert (
+        max(a["last_record_sort_value"] for a in edges) == (today + timedelta(days=366)).isoformat()
+    )
+
+
+def test_walking_stops_at_contracts_without_an_end_date():
+    row = {"generated_internal_id": "A", "End Date": None}
+    meta = {"hasNext": True, "last_record_sort_value": None, "last_record_unique_id": 5}
+    page = {"results": [row], "page_metadata": meta}
+    assert fetch(lambda _: httpx.Response(200, json=page), days_back=0, days_ahead=1) == []
