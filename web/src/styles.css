@@ -199,6 +199,13 @@ aside h2:not(:first-child) { margin-top: 24px; }
 .facts dd { overflow-wrap: anywhere; }
 .contact { display: block; }
 .prose { white-space: pre-line; overflow-wrap: anywhere; max-width: 68ch; line-height: 1.6; }
+.what .linked { color: var(--ink); }
+.links h2 { margin-bottom: 4px; }
+.links li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.links li:first-child { border-top: 0; }
+.links a { font-weight: 500; }
+.links .when { text-align: right; align-content: start; }
+.links p { font-size: 13px; }
 .history { display: grid; gap: 6px; font-size: 13px; }
 .note { padding: 10px 14px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 6px; }
 .termbar { height: 8px; background: var(--sunk); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }

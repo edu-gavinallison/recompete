@@ -10,6 +10,7 @@ import { apiParams, useUrl } from "../lib/url";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
 import { Fit, WhyItFits } from "../ui/Fit";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
+import { LinkedContracts } from "../ui/Linked";
 import { Show, useShow } from "../ui/Show";
 
 export const dueTone = (days: number) => (days <= 3 ? "soon" : days <= 10 ? "near" : "");
@@ -218,6 +219,7 @@ function Detail({ id }: { id: string }) {
         ]}
       />
       <WhyItFits level={n.level} reasons={n.reasons} source="title" />
+      <LinkedContracts contracts={n.contracts} />
       <div className="actions">
         <a className="button primary" href={n.url} target="_blank" rel="noreferrer">
           Open on SAM.gov

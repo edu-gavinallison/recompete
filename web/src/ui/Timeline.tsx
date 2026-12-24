@@ -29,7 +29,7 @@ export function Timeline(props: {
           </>
         ) : (
           <>
-            <strong>All months</strong> {number(total)} contracts, worth {money(value)}
+            <strong>All months</strong> {number(total)} {total === 1 ? "contract" : "contracts"}, worth {money(value)}
           </>
         )}
         {props.selected && (
@@ -48,7 +48,7 @@ export function Timeline(props: {
               type="button"
               className={m.month < current ? "bar past" : "bar"}
               aria-pressed={m.month === props.selected}
-              aria-label={`${monthLabel(m.month, "long")}: ${number(m.count)} contracts, ${money(m.amount ?? 0)}`}
+              aria-label={`${monthLabel(m.month, "long")}: ${number(m.count)} ${m.count === 1 ? "contract" : "contracts"}, ${money(m.amount ?? 0)}`}
               onPointerEnter={() => setHover(m.month)}
               onFocus={() => setHover(m.month)}
               onBlur={() => setHover(null)}

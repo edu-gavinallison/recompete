@@ -27,6 +27,30 @@ export interface Fit {
   reasons: { title: string[]; text: string[]; industry: string } | null;
 }
 
+/** Why a notice and a contract are linked. */
+export interface Link {
+  link: "named" | "likely";
+  reasons: { words: string[]; holder: boolean; office: boolean; place: string };
+}
+
+export interface LinkedNotice extends Link {
+  id: string;
+  title: string;
+  kind: NoticeRow["kind"];
+  type_label: string;
+  posted: string;
+  deadline: string;
+}
+
+export interface LinkedContract extends Link {
+  id: string;
+  description: string;
+  psc_label: string;
+  incumbent: string;
+  amount: number | null;
+  end_date: string;
+}
+
 export interface NoticeRow extends Fit {
   id: string;
   title: string;
@@ -59,6 +83,7 @@ export interface Notice extends Omit<NoticeRow, "excerpt"> {
   contact_email: string;
   contact_phone: string;
   changes: { at: string; field: string; old: string; new: string }[];
+  contracts: LinkedContract[];
   versions: { id: string; title: string; type_label: string; posted: string; deadline: string }[];
 }
 
@@ -82,10 +107,12 @@ export interface ContractRow extends Fit {
   award_type: string;
   last_modified: string;
   excerpt: string;
+  replacement_out: 0 | 1;
 }
 
-export interface Contract extends Omit<ContractRow, "excerpt"> {
+export interface Contract extends Omit<ContractRow, "excerpt" | "replacement_out"> {
   description: string;
+  notices: LinkedNotice[];
 }
 
 export interface Page<T> {

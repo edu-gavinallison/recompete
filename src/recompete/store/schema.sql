@@ -101,6 +101,18 @@ AFTER UPDATE OF description, incumbent, award_id, agency, subagency, funding_age
     new.funding_agency, new.funding_subagency, new.naics_label, new.psc_label);
 END;
 
+-- Notices that name an expiring contract or look like its replacement.
+-- Rebuilt after every update.
+CREATE TABLE IF NOT EXISTS links (
+  notice_id TEXT NOT NULL,
+  contract_id TEXT NOT NULL,
+  kind TEXT NOT NULL,  -- named (gives the contract's number) or likely
+  score REAL NOT NULL,
+  reasons TEXT NOT NULL,
+  PRIMARY KEY (contract_id, notice_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS links_notice ON links (notice_id);
+
 -- One row: what the user's company does, as JSON.
 CREATE TABLE IF NOT EXISTS profile (
   id INTEGER PRIMARY KEY CHECK (id = 1),

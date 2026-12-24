@@ -9,6 +9,7 @@ import { apiParams, useUrl } from "../lib/url";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
 import { Fit, WhyItFits } from "../ui/Fit";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
+import { LinkedNotices } from "../ui/Linked";
 import { Show, useShow } from "../ui/Show";
 import { Timeline } from "../ui/Timeline";
 
@@ -19,6 +20,13 @@ const Ends = ({ contract: c }: { contract: ContractRow | Contract }) => {
   return <When date={shortDate(c.end_date)} note={endLabel(days)} tone={days >= 0 && days <= 30 ? "near" : ""} />;
 };
 
+/** Left out when the filter is on, since every row would say it. */
+function ReplacementOut({ contract: c }: { contract: ContractRow }) {
+  const { params } = useUrl();
+  if (!c.replacement_out || params.has("replacement")) return null;
+  return <small className="linked">Possible replacement is out</small>;
+}
+
 const FIT: Column<ContractRow> = { label: "Fit", width: "104px", cell: (c) => <Fit level={c.level} /> };
 const COLUMNS: Column<ContractRow>[] = [
   {
@@ -28,6 +36,7 @@ const COLUMNS: Column<ContractRow>[] = [
       <span className="what">
         <span className="title">{work(c)}</span>
         <small>{c.subagency || c.agency}</small>
+        <ReplacementOut contract={c} />
       </span>
     ),
   },
@@ -117,6 +126,15 @@ export function Contracts({ facets }: { facets?: Facets }) {
             })
           }
         />
+        <PickOne
+          name="Replacement"
+          value={params.get("replacement") ?? ""}
+          options={[
+            ["", "Replacement out or not"],
+            ["true", "Replacement may be out"],
+          ]}
+          onChange={(replacement) => filter({ replacement })}
+        />
       </div>
       {timeline.data && timeline.data.length > 0 && !params.has("id") && (
         <Timeline months={timeline.data} selected={month} onSelect={(m) => filter({ month: m })} />
@@ -169,6 +187,7 @@ function Compact({ contract: c }: { contract: ContractRow }) {
         <small>
           {holder(c)}, {money(c.amount)}
         </small>
+        <ReplacementOut contract={c} />
         {c.level && <Fit level={c.level} />}
       </span>
       <Ends contract={c} />
@@ -227,6 +246,7 @@ function Detail({ id }: { id: string }) {
       <Term contract={c} />
       {signal && <p className="note">{signal}.</p>}
       <WhyItFits level={c.level} reasons={c.reasons} source="description" />
+      <LinkedNotices notices={c.notices} holder={holder(c)} />
       <div className="actions">
         <a className="button primary" href={c.url} target="_blank" rel="noreferrer">
           Open on USAspending

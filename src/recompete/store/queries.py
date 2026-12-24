@@ -15,11 +15,19 @@ NOTICE_LIST = (
     "agency, subagency, office, set_aside_code, set_aside, naics, psc, state, city, country, "
     "first_seen, changed_at, substr(description, 1, 280) AS excerpt, level, reasons"
 )
+# A notice you can still answer that is linked to the contract.
+REPLACEMENT_OUT = (
+    "EXISTS (SELECT 1 FROM links JOIN notices n ON n.id = links.notice_id "
+    "WHERE links.contract_id = contracts.id AND n.active = 1 AND n.latest = 1 "
+    "AND ((n.kind = 'open' AND n.deadline_utc >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) "
+    "OR (n.kind = 'early' AND (n.deadline_utc = '' "
+    "OR n.deadline_utc >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')))))"
+)
 CONTRACT_LIST = (
     "id, source, award_id, incumbent, url, start_date, end_date, amount, "
     "agency, subagency, funding_agency, funding_subagency, naics, naics_label, psc, psc_label, "
     "state, award_type, last_modified, substr(description, 1, 280) AS excerpt, "
-    "level, reasons"
+    f"level, reasons, {REPLACEMENT_OUT} AS replacement_out"
 )
 
 
@@ -110,6 +118,15 @@ def _match(con: sqlite3.Connection, record_id: str) -> dict:
     return _with_reasons(row) if row else {"level": None, "reasons": None}
 
 
+def _links(con: sqlite3.Connection, columns: str, join: str, where: str, value: str) -> list[dict]:
+    rows = con.execute(
+        f"SELECT {columns}, links.kind AS link, links.reasons FROM links JOIN {join} "
+        f"WHERE links.{where} = ? ORDER BY links.kind = 'named' DESC, links.score DESC",
+        (value,),
+    )
+    return [_with_reasons(r) for r in rows]
+
+
 def _utc(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -197,6 +214,13 @@ def get_notice(con: sqlite3.Connection, notice_id: str) -> dict | None:
                 (row["solicitation"], row["agency"], row["subagency"], notice_id),
             )
         ]
+    notice["contracts"] = _links(
+        con,
+        "c.id, c.description, c.psc_label, c.incumbent, c.amount, c.end_date",
+        "contracts c ON c.id = links.contract_id",
+        "notice_id",
+        notice_id,
+    )
     return notice | _match(con, notice_id)
 
 
@@ -211,6 +235,7 @@ class ContractFilter:
     ends_from: date | None = None
     ends_to: date | None = None
     fit: int | None = None
+    replacement: bool = False  # only those with a linked notice still open
 
 
 def contract_where(f: ContractFilter) -> Where:
@@ -231,6 +256,8 @@ def contract_where(f: ContractFilter) -> Where:
         where.add("end_date <= ?", f.ends_to.isoformat())
     if f.fit:
         where.add("level >= ?", f.fit)
+    if f.replacement:
+        where.add(REPLACEMENT_OUT)
     where.search("contracts", f.q)
     return where
 
@@ -267,6 +294,13 @@ def get_contract(con: sqlite3.Connection, contract_id: str) -> dict | None:
     if row is None:
         return None
     contract = {k: row[k] for k in row.keys() if k not in ("rowid", "last_run")}  # noqa: SIM118
+    contract["notices"] = _links(
+        con,
+        "n.id, n.title, n.kind, n.type_label, n.posted, n.deadline",
+        "notices n ON n.id = links.notice_id AND n.active = 1 AND n.latest = 1",
+        "contract_id",
+        contract_id,
+    )
     return contract | _match(con, contract_id)
 
 
