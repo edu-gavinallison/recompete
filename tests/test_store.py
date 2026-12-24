@@ -227,7 +227,13 @@ def test_a_cut_off_download_drops_nothing(path, con):
 
 def test_databases_from_earlier_versions_are_upgraded(path, con):
     with con:
-        con.execute("ALTER TABLE sync_runs DROP COLUMN scope")
-        con.execute("ALTER TABLE sync_runs DROP COLUMN complete")
+        con.execute("DROP TABLE sync_runs")
+        con.execute(
+            "CREATE TABLE sync_runs (id INTEGER PRIMARY KEY, source TEXT NOT NULL, "
+            "started TEXT NOT NULL, finished TEXT, status TEXT NOT NULL,  -- running, done\n"
+            "message TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0, "
+            "changed INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, "
+            "total INTEGER NOT NULL DEFAULT 0\n)"
+        )
     db.initialise(path)
     update(path, ChangingSource([make_contract("a")]))
