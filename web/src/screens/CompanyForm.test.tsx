@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import type { Profile, SavedProfile } from "../lib/api";
+import { EMPTY } from "../lib/profile";
+import { setUnsaved } from "../lib/unsaved";
+import { type Sent, server, show } from "../test/render";
+import { Company } from "./Company";
+
+/** Behaves like the real one: a save has to name the version it replaces. */
+let stored: SavedProfile;
+let sent: Sent[];
+let version = 1;
+const store = (changes: Partial<Profile>) => (stored = { ...stored, ...changes, updated: `v${++version}` });
+
+beforeEach(() => {
+  stored = { ...EMPTY, name: "Harbor", keywords: ["help desk"], updated: "v1" };
+  const levels = { strong: 1, good: 2, possible: 3 };
+  sent = server({
+    "GET /api/profile": () => stored,
+    "GET /api/industries": () => ({}),
+    "POST /api/profile/preview": () => ({ notices: levels, contracts: levels, keywords: {}, suggested_naics: [] }),
+    "PUT /api/profile": ({ body: { updated, ...profile } }) =>
+      updated === stored.updated
+        ? store(profile)
+        : Response.json({ detail: "Your company was changed in another window." }, { status: 409 }),
+  });
+});
+afterEach(() => setUnsaved(null));
+
+const name = () => screen.findByLabelText<HTMLInputElement>("Company name");
+const save = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save and match" });
+const saves = () => sent.filter((r) => r.method === "PUT").length;
+
+async function open() {
+  const shown = show(<Company />);
+  // The app opens this screen only once the profile is known.
+  await waitFor(() => expect(shown.client.getQueryData(["profile"])).toBeTruthy());
+  shown.unmount();
+  return { ...shown, ...show(<Company />, shown.client) };
+}
+
+test("saving sends the form once, and then there is nothing to save", async () => {
+  await open();
+  expect(save().disabled).toBe(true);
+  await userEvent.type(await name(), " Tech");
+  await userEvent.click(save());
+  await screen.findByText(/^Saved\./);
+  expect(stored.name).toBe("Harbor Tech");
+  expect(save().disabled).toBe(true);
+  await userEvent.type(await name(), "!");
+  await userEvent.click(save());
+  await waitFor(() => expect(stored.name).toBe("Harbor Tech!"));
+  expect(saves()).toBe(2);
+});
+
+test("a company saved in another window isn't overwritten without asking", async () => {
+  await open();
+  await userEvent.type(await name(), " Tech");
+  store({ keywords: ["roof repair"] });
+  await userEvent.click(save());
+  await screen.findByText(/changed in another window/);
+  expect(stored).toMatchObject({ name: "Harbor", keywords: ["roof repair"] });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Show that version" }));
+  expect((await name()).value).toBe("Harbor");
+  expect(screen.getByText("roof repair")).toBeTruthy();
+});
+
+test("or yours can be kept", async () => {
+  await open();
+  await userEvent.type(await name(), " Tech");
+  store({ keywords: ["roof repair"] });
+  await userEvent.click(save());
+  await userEvent.click(await screen.findByRole("button", { name: "keep mine" }));
+  await userEvent.click(save());
+  await waitFor(() => expect(stored).toMatchObject({ name: "Harbor Tech", keywords: ["help desk"] }));
+});
+
+test("a form without edits follows the saved company", async () => {
+  const { client } = await open();
+  store({ name: "Harbor Networks" });
+  await client.invalidateQueries({ queryKey: ["profile"] });
+  await waitFor(async () => expect((await name()).value).toBe("Harbor Networks"));
+  expect(save().disabled).toBe(true);
+});
+
+test("closing the tab warns only while there are unsaved edits", async () => {
+  const leaving = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await open();
+  expect(leaving()).toBe(false);
+  await userEvent.type(await name(), " Tech");
+  expect(leaving()).toBe(true);
+  await userEvent.click(save());
+  await screen.findByText(/^Saved\./);
+  expect(leaving()).toBe(false);
+});

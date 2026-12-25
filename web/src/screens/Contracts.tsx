@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { type Contract, type ContractRow, type Facets, get, type Month, type Page } from "../lib/api";
 import {
   calm, daysUntil, endLabel, formatDate, localDate, money, monthEnd, renewalSignal, shortDate, tidyName,
+  underLarger,
 } from "../lib/format";
 import { SECTORS } from "../lib/sectors";
 import { apiParams, navigate, useUrl } from "../lib/url";
@@ -21,6 +22,11 @@ const Ends = ({ contract: c }: { contract: ContractRow | Contract }) => {
   return <When date={shortDate(c.end_date)} note={endLabel(days)} tone={days >= 0 && days <= 30 ? "near" : ""} />;
 };
 
+const Larger = ({ contract: c }: { contract: ContractRow }) => {
+  const larger = underLarger(c.award_type);
+  return larger && <small>{larger.label}</small>;
+};
+
 /** Left out when the filter is on, since every row would say it. */
 function ReplacementOut({ contract: c }: { contract: ContractRow }) {
   const { params } = useUrl();
@@ -37,6 +43,7 @@ const COLUMNS: Column<ContractRow>[] = [
       <span className="what">
         <span className="title">{work(c)}</span>
         <small>{c.subagency || c.agency}</small>
+        <Larger contract={c} />
         <ReplacementOut contract={c} />
       </span>
     ),
@@ -185,6 +192,7 @@ function Compact({ contract: c }: { contract: ContractRow }) {
         <small>
           {holder(c)}, {money(c.amount)}
         </small>
+        <Larger contract={c} />
         <ReplacementOut contract={c} />
         {c.level && <Fit level={c.level} />}
       </span>
@@ -225,6 +233,7 @@ function Detail({ id }: { id: string }) {
   if (error) return <LoadProblem what="This contract" error={error} onRetry={() => refetch()} />;
   if (!c) return <div className="message">Loading</div>;
   const signal = renewalSignal(c.end_date, c.last_modified);
+  const larger = underLarger(c.award_type);
   const paidByOther = c.funding_agency && c.funding_agency !== c.agency;
   const both = (one: string, two: string) => [one, two !== one && two].filter(Boolean).join(", ");
   return (
@@ -237,12 +246,13 @@ function Detail({ id }: { id: string }) {
         className="key"
         items={[
           ["Held by", holder(c)],
-          ["Value", money(c.amount)],
+          ["Value so far", money(c.amount)],
           ["Place of work", c.state || "Not stated"],
         ]}
       />
       <Term contract={c} />
       {signal && <p className="note">{signal}.</p>}
+      {larger && <p className="note">{larger.note}</p>}
       <WhyItFits level={c.level} reasons={c.reasons} source="description" />
       <LinkedNotices notices={c.notices} holder={holder(c)} />
       <div className="actions">

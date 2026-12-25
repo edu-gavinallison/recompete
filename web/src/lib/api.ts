@@ -30,7 +30,7 @@ export interface Fit {
 /** Why a notice and a contract are linked. */
 export interface Link {
   link: "named" | "likely";
-  reasons: { words: string[]; holder: boolean; office: boolean; place: string };
+  reasons: { words: string[]; holder: boolean; office: boolean; place: string; apart?: string };
 }
 
 export interface LinkedNotice extends Link {
@@ -40,6 +40,7 @@ export interface LinkedNotice extends Link {
   type_label: string;
   posted: string;
   deadline: string;
+  deadline_utc: string;
 }
 
 export interface LinkedContract extends Link {
@@ -169,6 +170,11 @@ export interface Profile {
   max_value: number | null;
 }
 
+export interface SavedProfile extends Profile {
+  /** When it was saved, which also tells one saved version from another. */
+  updated: string;
+}
+
 export interface Levels {
   strong: number;
   good: number;
@@ -201,7 +207,10 @@ export interface Draft {
 export interface Model {
   id: string;
   label: string;
+  /** True only when the text stays on this computer. */
   local: boolean;
+  /** Who runs the model, when Ollama passes the text on to another computer. */
+  host: string;
   max_chars: number;
   input_price: number;
   output_price: number;

@@ -12,7 +12,7 @@ import json
 import re
 import tempfile
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -47,6 +47,11 @@ def _cp1252_fallback(err: UnicodeError):
 codecs.register_error("cp1252_fallback", _cp1252_fallback)
 
 
+# Some deadlines leave out the time zone. In Hawaii each hour comes last of all the states, so
+# reading them there never hides a notice that can still be answered.
+LAST_ZONE = timezone(timedelta(hours=-10))
+
+
 def to_utc(value: str) -> str:
     """Comparable UTC timestamp. A bare date counts as open until that day ends."""
     value = value.strip()
@@ -54,12 +59,12 @@ def to_utc(value: str) -> str:
         return ""
     try:
         if len(value) == 10:
-            return datetime.fromisoformat(value).strftime("%Y-%m-%dT23:59:59Z")
+            value += "T23:59:59"
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return ""
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
+        parsed = parsed.replace(tzinfo=LAST_ZONE)
     try:
         return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, ValueError):
@@ -128,7 +133,7 @@ def read_csv(path: Path, progress: Progress | None = None) -> Iterator[Notice]:
     csv.field_size_limit(10_000_000)
     size = path.stat().st_size or 1
     with path.open("rb") as raw:
-        text = codecs.getreader("utf-8")(raw, errors="cp1252_fallback")
+        text = codecs.getreader("utf-8")(raw, "cp1252_fallback")
         reader = csv.DictReader(text)
         missing = REQUIRED - set(reader.fieldnames or [])
         if missing:

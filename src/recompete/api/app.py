@@ -46,6 +46,10 @@ class DraftRequest(BaseModel):
     model: str = Field(max_length=200)
 
 
+class ProfileUpdate(profiles.Profile):
+    updated: str | None = None  # as it was when this copy was read
+
+
 class SyncManager:
     """Runs one sync per source at a time, in the background."""
 
@@ -268,13 +272,16 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         return profiles.load(con)
 
     @app.put("/api/profile")
-    def save_profile(con: Con, profile: profiles.Profile) -> dict:
-        if not profile.keywords and not profile.naics:
+    def save_profile(con: Con, sent: ProfileUpdate) -> dict:
+        if not sent.keywords and not sent.naics:
             raise HTTPException(422, "Add at least one keyword or industry code.")
-        with con:
-            profiles.save(con, profile)
+        profile = profiles.Profile.model_validate(sent.model_dump(exclude={"updated"}))
+        try:
+            saved = profiles.replace(con, profile, sent.updated)
+        except profiles.Outdated:
+            raise HTTPException(409, "Your company was changed in another window.") from None
         rules.refresh(con)
-        return profiles.load(con)
+        return saved
 
     @app.post("/api/profile/preview")
     def preview_profile(con: Con, profile: profiles.Profile) -> dict:
@@ -299,11 +306,11 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     def draft_profile(request: DraftRequest, con: Con) -> dict:
         model = providers.find(request.model)
         draft = drafting.draft(model, request.text)
-        if model.local:
+        if model.ollama:
             # Small models make up industry codes. Use the ones agencies put on this kind of work.
             wanted = profiles.Profile.model_validate({"keywords": draft["profile"]["keywords"]})
             draft["profile"]["naics"] = rules.preview(con, wanted)["suggested_naics"]
-        return {**draft, "codes_from_records": model.local}
+        return {**draft, "codes_from_records": model.ollama}
 
     @app.get("/api/ai")
     def ai() -> dict:

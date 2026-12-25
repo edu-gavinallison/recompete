@@ -44,6 +44,27 @@ stop Recompete and delete the file.
 | Linux | `~/.local/share/recompete` |
 | Windows | `%LOCALAPPDATA%\recompete` |
 
+### If something goes wrong
+
+- **"Port 8484 is already in use":** Recompete may already be running, so try
+  http://localhost:8484. To use another port, run `uv run recompete --port 8485`.
+- **The page only says "Not Found":** the web app isn't built yet. Run
+  `npm ci` and `npm run build` in the `web` folder.
+- **A download fails:** what arrived is kept. Try **Update data** again later.
+  The government sites are sometimes down or turn away busy connections.
+
+### Settings
+
+| Setting | What it does |
+|---|---|
+| `--port 8485` | Uses another port |
+| `--db other.db` or `RECOMPETE_DB` | Uses another database file, such as one for testing |
+| `--no-browser` | Doesn't open a browser window |
+| `OLLAMA_HOST` | Where Ollama runs, if not on this computer's usual port |
+| `ANTHROPIC_API_KEY` | A Claude key, if you don't sign in with `ant` |
+
+Put `--port`, `--db` and `--no-browser` right after `recompete`, before `sync`.
+
 ## What it covers
 
 - **SAM.gov notices:** everything in the daily public file.
@@ -52,6 +73,15 @@ stop Recompete and delete the file.
   That's about 170,000 contracts. The first download takes around 30 minutes,
   and you can use the app meanwhile. Later updates fetch only what changed, with
   a full download every 30 days. `uv run recompete sync --full` forces one.
+
+**Not every one will be put out for bid.** About two thirds are orders and calls
+under a larger contract or agreement. The next one often goes to a company that
+already holds it, with no notice on SAM.gov. The app says so on each of these
+records.
+
+The contracts include construction and building repair, about one in eight. A
+contract's value is what the agency has committed so far, which can be less than
+its full worth.
 
 End dates are current ones. Option years that haven't been used yet can push
 them back, so check a contract's record before planning around its date.
@@ -85,44 +115,104 @@ records don't say who they were reserved for, so check each recompete.
 
 ## Finding the replacement notice
 
-Recompete links an expiring contract to the live notice that may replace it.
+Recompete links an expiring contract to notices on SAM.gov that name it or may
+replace it. SAM.gov keeps many notices listed after their deadline, so each link
+says whether the notice has closed.
 No public record says which notice replaces which contract, so there are two
 kinds of link, and each shows its reasons:
 
 - **Named:** the notice gives the contract's number.
 - **Likely:** the notice and contract share a type of work, telling words, and
   dates and places that don't conflict. They come from the same buying office,
-  or from the same department when nearly all the words match.
+  or from the same department when nearly all the words match. An office and its
+  site can be in different states, so when the wording is nearly the same, a
+  different state is shown and not treated as a conflict.
 
-On the data of 24 December 2026 there were 363 links, 306 of them likely. Two
-checks of the likely ones:
+On the data of 24 December 2026 there were 362 links, 305 of them likely. In
+just over half, the notice had already closed. Some of the named ones aren't
+replacements: 24 are justifications, special notices and the like.
 
-- **How often they're right:** of 45 picked at random, 28 looked right from the
-  published text, 4 looked wrong, and 13 couldn't be settled. A later rule
-  removed 2 of the 4.
+Two checks of the likely ones, both rough. The rules were adjusted on this same
+data, so expect somewhat worse results on new data.
+
+- **How often they're right:** Claude, an AI model, read the published text of 45
+  picked at random. 28 looked right, 4 looked wrong, and 13 couldn't be settled.
+  A later rule removed 2 of the 4. No person has checked them.
 - **How many they miss:** open and early notices named a contract 33 times. With
   the number hidden, the rules found the right contract 8 times, never picked a
   wrong one, and proposed nothing the other 25 times.
 
 So no link doesn't mean no replacement is out, and a likely link is a lead to
-check. Construction, one-off ship repairs and goods are never linked.
+check. Construction,
+building maintenance and repair (service codes Y and Z), one-off ship repairs
+and goods are never linked as likely.
 
 ## AI, if you want it
 
 Only writing the draft from a website, file or description uses AI. Everything
 else works without it.
 
-- **Ollama:** free, and the text stays on your computer. Start Ollama and any
-  chat model you have appears in the app.
+- **Ollama:** free, and the text stays on your computer, unless you pick one of
+  Ollama's cloud models or run Ollama on another computer. The app says where the
+  text goes. Start Ollama and any chat model you have appears in the app.
 - **Claude:** install the
   [ant command](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)
   and run `ant auth login`, or set `ANTHROPIC_API_KEY`. Then restart Recompete.
-  The app shows an estimated cost first. Anthropic keeps the text for 30 days.
+  The app shows an estimated cost first. Anthropic normally
+  keeps the text for 30 days.
 
 Recompete never stores your key, and the model gets no tools. A service is
 dropped unless a sentence from your text backs it up, and a certification is
-ticked only if the text names it. AI still makes mistakes, small local models
+ticked only if a sentence says the company holds it. AI still makes mistakes, small local models
 most of all, so check the draft before you save it.
+
+## Privacy
+
+Recompete runs on your computer and has no accounts, tracking or server of its
+own. Only this computer can open it. It connects to other computers when you:
+
+- **Update the data:** it downloads from SAM.gov and USAspending.gov. Nothing
+  about your company is sent.
+- **Have a website read:** it opens up to 6 pages of the site you give it.
+- **Have a draft written:** the text goes to the model you picked, as described
+  above.
+
+Your company and the data are in `recompete.db`, which isn't encrypted. The
+notices include the names, email addresses and phone numbers that agencies
+publish for each one. Recompete keeps every notice it has downloaded, also after
+SAM.gov removes it, until you delete the file.
+
+## How it works
+
+| Folder | What it does |
+|---|---|
+| `src/recompete/sources` | Downloads notices and contracts |
+| `src/recompete/store` | Keeps them in one SQLite file, and searches it |
+| `src/recompete/matching` | The rules for fit and for links |
+| `src/recompete/ai` | Reads a website or file, and drafts a company from it |
+| `src/recompete/api` | The local web server |
+| `web` | The screens, in React. [Design notes](web/DESIGN.md) |
+
+## Work on it
+
+Problems and pull requests are welcome. To run what GitHub checks on every push:
+
+    uv run ruff check
+    uv run ruff format --check
+    uv run mypy
+    uv run pytest
+    cd web
+    npm test
+    npm run build
+
+The tests use made-up records and need no download, key or model.
+
+To see changes to the screens as you make them, leave the app running on port
+8484, run `npm run dev` in `web`, and open http://localhost:5173. To try things
+without touching your own data, start the app with `--db test.db`.
+
+To add a data source, start with
+[sources/base.py](src/recompete/sources/base.py).
 
 ## License
 

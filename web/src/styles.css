@@ -284,6 +284,7 @@ code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; back
   .finds .pad, .found, .savebar { padding: 0; }
   .found strong { font-size: 16px; }
   .savebar { display: flex; align-items: center; gap: 14px; border: 0; }
+  .savebar .button { flex-shrink: 0; }
 }
 @media (max-width: 860px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

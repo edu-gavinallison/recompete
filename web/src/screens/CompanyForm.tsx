@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
-import { type Draft, type Levels, type Preview, type Profile, send } from "../lib/api";
+import { type Draft, type Levels, type Preview, type Profile, type SavedProfile, send } from "../lib/api";
 import { number, parseMoney } from "../lib/format";
 import { link } from "../lib/links";
 import { EMPTY, STATES, STATUSES, sameProfile, statusLabel, useIndustries, withSettings } from "../lib/profile";
@@ -17,7 +17,7 @@ function useDelayed<T>(value: T, wait: number): T {
 }
 
 export function CompanyForm(props: {
-  saved: Profile | null;
+  saved: SavedProfile | null;
   /** What was on the form before, saved or not. */
   before: Profile;
   draft: Draft | null;
@@ -33,6 +33,8 @@ export function CompanyForm(props: {
       : { profile: props.before, kept: getUnsaved()?.kept ?? [] },
   );
   const [p, setP] = useState<Profile>(first);
+  // The saved version these edits started from. Another window can save a newer one.
+  const [base, setBase] = useState(() => (getUnsaved() ?? { base: props.saved }).base);
   const [showKept, setShowKept] = useState(kept.length > 0);
   const set = (changes: Partial<Profile>) => setP({ ...p, ...changes });
   const settled = useDelayed(p, 350);
@@ -47,10 +49,13 @@ export function CompanyForm(props: {
     retry: false,
   });
   const save = useMutation({
-    mutationFn: (sent: Profile) => send<Profile>("PUT", "/api/profile", sent),
+    mutationFn: (sent: Profile) =>
+      send<SavedProfile>("PUT", "/api/profile", { ...sent, updated: base?.updated ?? null }),
+    onError: () => client.invalidateQueries({ queryKey: ["profile"] }),
     onSuccess: (saved, sent) => {
       // The server tidies what it saves, so show that unless something changed meanwhile.
       setP((now) => (now === sent ? saved : now));
+      setBase(saved);
       client.setQueryData(["profile"], saved);
       client.invalidateQueries({
         predicate: (q) => ["overview", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
@@ -58,9 +63,23 @@ export function CompanyForm(props: {
       props.onSaved();
     },
   });
-  const changed = !sameProfile(p, props.saved ?? EMPTY);
+  const changed = !sameProfile(p, base ?? EMPTY);
+  const { saved } = props;
+  const newer = saved !== null && saved.updated !== base?.updated;
+  const showSaved = () => {
+    setP(saved ?? EMPTY);
+    setBase(saved);
+    setSizes((n) => n + 1);
+    setUnclear({ min: false, max: false });
+    setShowKept(false);
+    save.reset();
+    props.onSaved();
+  };
+  useEffect(() => {
+    if (newer && !changed && !save.isPending) showSaved();
+  });
   const { draft } = props;
-  useEffect(() => setUnsaved(changed ? { profile: p, draft, kept: showKept ? kept : [] } : null), [changed, p, draft, showKept, kept]);
+  useEffect(() => setUnsaved(changed ? { profile: p, base, draft, kept: showKept ? kept : [] } : null), [changed, p, base, draft, showKept, kept]);
 
   const counts = preview.data?.keywords ?? {};
   const suggested = (preview.data?.suggested_naics ?? []).filter((c) => !p.naics.includes(c));
@@ -213,7 +232,7 @@ export function CompanyForm(props: {
         {usable && preview.data ? (
           <div className={preview.isPlaceholderData ? "stale" : undefined}>
             <Found label="Open and early notices" levels={preview.data.notices} />
-            <Found label="Contracts coming up for bid" levels={preview.data.contracts} />
+            <Found label="Contracts near their end date" levels={preview.data.contracts} />
           </div>
         ) : preview.error ? (
           <p className="problem pad">{preview.error.message}</p>
@@ -239,12 +258,30 @@ export function CompanyForm(props: {
           <button
             type="button"
             className="button primary"
-            disabled={!usable || !changed || unclear.min || unclear.max || save.isPending}
+            disabled={!usable || !changed || unclear.min || unclear.max || newer || save.isPending}
             onClick={() => save.mutate(p)}
           >
             {save.isPending ? "Saving" : "Save and match"}
           </button>
-          {save.error ? (
+          {newer && changed ? (
+            <p className="problem" role="alert">
+              Your company was changed in another window.{" "}
+              <button type="button" className="link" onClick={showSaved}>
+                Show that version
+              </button>{" "}
+              or{" "}
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setBase(saved);
+                  save.reset();
+                }}
+              >
+                keep mine
+              </button>
+            </p>
+          ) : save.error ? (
             <p className="problem" role="alert">
               {save.error.message}
             </p>
@@ -257,17 +294,8 @@ export function CompanyForm(props: {
           ) : (
             <p className="quiet">
               {usable ? "Not saved yet. " : ""}
-              {props.saved && (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => {
-                    setP(props.saved ?? EMPTY);
-                    setSizes((n) => n + 1);
-                    setShowKept(false);
-                    props.onSaved();
-                  }}
-                >
+              {saved && (
+                <button type="button" className="link" onClick={showSaved}>
                   Discard changes
                 </button>
               )}

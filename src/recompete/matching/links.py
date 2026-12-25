@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from recompete.matching.places import named_states
+from recompete.matching.places import named_countries, named_states
 from recompete.store import db
 
 NAMED, LIKELY = "named", "likely"
@@ -83,6 +83,7 @@ class Link:
     holder: bool = False
     office: bool = False
     place: str = ""
+    apart: str = ""  # the two states, when the records give different ones
 
     @property
     def row(self) -> tuple:
@@ -91,6 +92,7 @@ class Link:
             "holder": self.holder,
             "office": self.office,
             "place": self.place,
+            "apart": self.apart,
         }
         return (self.notice_id, self.contract_id, self.kind, self.score, json.dumps(reasons))
 
@@ -107,7 +109,7 @@ def office_of(number: str) -> str:
 
 def stems(text: str) -> dict[str, str]:
     """The telling words in a text: a rough stem for comparing, and the word as written."""
-    found = {}
+    found: dict[str, str] = {}
     for word in re.findall(r"[a-z][a-z0-9]{2,}", text.lower()):
         if word in COMMON:
             continue
@@ -167,6 +169,14 @@ def same_labels(title: str, description: str) -> bool:
     return all(ours[name] & theirs[name] for name in ours.keys() & theirs.keys())
 
 
+def same_country(title: str, description: str, title_states: set[str], contract_state: str) -> bool:
+    """False when they name different countries, or one names a country and the other a state."""
+    ours, theirs = named_countries(title), named_countries(description)
+    if ours and theirs:
+        return bool(ours & theirs)
+    return not (ours and contract_state) and not (theirs and title_states)
+
+
 def holder_name(company: str) -> str:
     """The company's name as a notice would write it, or nothing if it's too short to trust."""
     name = company.upper().strip(" .,")
@@ -216,7 +226,7 @@ class Finder:
         seen = Counter(w for words in self.words.values() for w in words)
         total = len(self.contracts) + 1
         # Rare words count for more than common ones.
-        self.weight = defaultdict(lambda: math.log(total) ** 2)
+        self.weight: defaultdict[str, float] = defaultdict(lambda: math.log(total) ** 2)
         self.weight.update({w: math.log(total / (1 + n)) ** 2 for w, n in seen.items()})
 
     def _alike(self, a: Iterable[str], b: Iterable[str]) -> float:
@@ -279,6 +289,8 @@ class Finder:
                 and (written or not same_office or alike < SAME_WORDS)
             ):
                 continue
+            if not same_country(asked, bought, written, state):
+                continue
             name = holder_name(contract["incumbent"])
             holder = bool(name) and re.search(rf"\b{re.escape(name)}\b", text) is not None
             if not same_office and (alike < SAME_WORDS or len(shared) < WORDS_ELSEWHERE):
@@ -295,6 +307,9 @@ class Finder:
                     holder,
                     bool(same_office),
                     state if state in places else "",
+                    f"{min(places)} and {state}"
+                    if places and state and state not in places
+                    else "",
                 )
             )
         links.sort(key=lambda link: (-link.score, link.contract_id))

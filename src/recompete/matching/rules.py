@@ -24,6 +24,7 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from recompete.matching.places import mentioned_states, stated_places
@@ -55,7 +56,7 @@ SET_ASIDES = {
 }
 
 
-def may_bid(set_aside: str, statuses: list[str]) -> bool:
+def may_bid(set_aside: str, statuses: Sequence[str]) -> bool:
     allowed = SET_ASIDES.get(set_aside)
     if not statuses or allowed is None:
         return True
@@ -220,15 +221,19 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
 
 def refresh(con: sqlite3.Connection) -> int:
     """Score everything again. Run after the profile or the data changes."""
-    saved = load(con)
-    matches: list[Match] = []
-    if saved:
-        profile = Profile.model_validate(saved)
-        matches = match_notices(con, profile) + match_contracts(con, profile)
-    with con:
-        con.execute("DELETE FROM matches")
-        con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
-    return len(matches)
+    while True:
+        saved = load(con)
+        matches: list[Match] = []
+        if saved:
+            profile = Profile.model_validate(saved)
+            matches = match_notices(con, profile) + match_contracts(con, profile)
+        with con:
+            con.execute("BEGIN IMMEDIATE")  # nobody can save a profile from here on
+            if load(con) != saved:
+                continue  # it was saved while this was matching to the old one
+            con.execute("DELETE FROM matches")
+            con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
+        return len(matches)
 
 
 def _uses(keyword: str, words: Counter[str]) -> int:
@@ -246,7 +251,7 @@ def preview(con: sqlite3.Connection, p: Profile) -> dict:
         counted = Counter(m.level for m in matches)
         return {"strong": counted[STRONG], "good": counted[GOOD], "possible": counted[POSSIBLE]}
 
-    words = Counter()
+    words: Counter[str] = Counter()
     for m in [*notices, *contracts]:
         words.update(t.lower() for t in m.title)
     return {
@@ -276,7 +281,7 @@ def _suggest_codes(con, p: Profile, notices: list[Match], contracts: list[Match]
             ):
                 for keyword in found[record_id]:
                     counted[keyword][code] += 1
-    score: Counter[str] = Counter()
+    score: defaultdict[str, float] = defaultdict(float)
     clear = set()
     for codes in counted.values():
         total = codes.total()
@@ -284,4 +289,4 @@ def _suggest_codes(con, p: Profile, notices: list[Match], contracts: list[Match]
             score[code] += n / total
             if n >= 3 and n / total >= 0.3:
                 clear.add(code)
-    return [code for code, _ in score.most_common() if code in clear][:4]
+    return [code for code in sorted(score, key=lambda c: -score[c]) if code in clear][:4]

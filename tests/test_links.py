@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from recompete.api.app import create_app
 from recompete.matching import links
+from recompete.matching.places import named_states
 from recompete.store import queries
 
 TITLE = "Elevator Maintenance Services, Hines Laundry Annex"
@@ -98,7 +99,31 @@ def test_a_state_in_the_title_has_to_agree(found):
 
 
 def test_equal_wording_outweighs_the_place_field(found):
-    assert len(found(notice(), contract(state="OH"))) == 1
+    [link] = found(notice(), contract(state="OH"))
+    assert '"apart": "IL and OH"' in link["reasons"]
+
+
+@pytest.mark.parametrize(
+    "notice_title, description, state, same",
+    [
+        ("Vehicle lease, Saudi", "VEHICLE LEASE, ISRAEL", "", False),
+        ("Vehicle lease, Saudi", "VEHICLE LEASE, SAUDI ARABIA", "", True),
+        ("Vehicle lease, Japan", "VEHICLE LEASE", "IL", False),
+        ("Vehicle lease, Illinois", "VEHICLE LEASE, JAPAN", "", False),
+        ("Vehicle lease, Japan", "VEHICLE LEASE", "", True),
+        ("Vehicle lease", "VEHICLE LEASE", "IL", True),
+    ],
+)
+def test_countries_have_to_agree(notice_title, description, state, same):
+    states = named_states(notice_title)
+    assert links.same_country(notice_title, description, states, state) is same
+
+
+def test_work_in_another_country_is_not_linked(found):
+    words = "Elevator Maintenance Hines Laundry Annex Boiler Plumbing Chiller Kitchen"
+    theirs = contract(description=words + " ISRAEL", state="")
+    assert len(found(notice(title=words, state=""), theirs)) == 1
+    assert found(notice(title=words + " Japan", state=""), theirs) == []
 
 
 def test_another_office_needs_nearly_all_the_words(found):

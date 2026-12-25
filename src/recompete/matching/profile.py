@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from functools import cache
 from importlib import resources
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints, field_validator, model_validator
-
-from recompete.store.db import now
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
 Status = Literal["small", "8a", "hubzone", "sdvosb", "vosb", "wosb", "edwosb", "native", "large"]
@@ -67,9 +66,14 @@ class Profile(BaseModel):
     def consistent(self) -> Profile:
         if "large" in self.statuses and len(self.statuses) > 1:
             raise ValueError("A company can't be both large and certified small.")
-        if None not in (self.min_value, self.max_value) and self.min_value > self.max_value:
+        low, high = self.min_value, self.max_value
+        if low is not None and high is not None and low > high:
             raise ValueError("The smallest contract value is above the largest.")
         return self
+
+
+class Outdated(Exception):
+    """The profile was saved somewhere else since this copy of it was read."""
 
 
 def load(con: sqlite3.Connection) -> dict | None:
@@ -79,9 +83,20 @@ def load(con: sqlite3.Connection) -> dict | None:
     return json.loads(row["data"]) | {"updated": row["updated"]}
 
 
-def save(con: sqlite3.Connection, profile: Profile) -> None:
+def replace(con: sqlite3.Connection, profile: Profile, read: str | None) -> dict:
+    """Save, unless the profile is no longer the one that was read. None means there was none."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if (load(con) or {}).get("updated") != read:
+            raise Outdated
+        return save(con, profile)
+
+
+def save(con: sqlite3.Connection, profile: Profile) -> dict:
+    updated = datetime.now(UTC).isoformat(timespec="microseconds")
     con.execute(
         "INSERT INTO profile (id, data, updated) VALUES (1, ?, ?) "
         "ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
-        (profile.model_dump_json(), now()),
+        (profile.model_dump_json(), updated),
     )
+    return profile.model_dump() | {"updated": updated}

@@ -55,6 +55,11 @@ def initialise(path: Path | str) -> None:
         if "scope" not in columns:  # made by an earlier version
             con.execute("ALTER TABLE sync_runs ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
             con.execute("ALTER TABLE sync_runs ADD COLUMN complete INTEGER NOT NULL DEFAULT 1")
+        # Earlier versions read a deadline without a time zone as UTC, which closed it too early.
+        con.execute(
+            "UPDATE notices SET deadline_utc = strftime('%Y-%m-%dT%H:%M:%SZ', deadline_utc, "
+            "'+10 hours') WHERE deadline_utc IN (deadline || 'T23:59:59Z', deadline || 'Z')"
+        )
         # A run nobody is working on was cut off, such as by closing the terminal.
         for source, last in con.execute(
             "SELECT source, max(id) FROM sync_runs WHERE status = 'running' GROUP BY source"
@@ -126,7 +131,7 @@ class Writer:
         for key, record in incoming.items():
             values = asdict(record)
             old = existing.get(key)
-            if old is None and self.end_dates:
+            if old is None and self.end_dates and isinstance(record, Contract):
                 first, last = self.end_dates
                 if not first.isoformat() <= record.end_date <= last.isoformat():
                     continue
@@ -179,7 +184,8 @@ def _drop_contracts(
     con: sqlite3.Connection, source: Source, run: int, complete: bool, total: int
 ) -> int:
     """Remove contracts that ended too long ago, moved out of range or are no longer listed."""
-    gone, args = [], [source.key]
+    gone: list[str] = []
+    args: list[str | int] = [source.key]
     if bounds := source.end_dates():
         gone.append("end_date < ? OR end_date > ?")
         args += [d.isoformat() for d in bounds]
@@ -216,15 +222,15 @@ def _changes_since(con: sqlite3.Connection, source: Source) -> date | None:
 def mark_latest(con: sqlite3.Connection) -> None:
     """Amendments are posted as new notices; keep only the newest in listings."""
     latest: dict[int, int] = {}
-    before = {}
+    before: dict[int, int] = {}
     rows = con.execute(
         "SELECT rowid, source, solicitation, agency, subagency, title, naics, latest FROM notices "
         "WHERE active = 1 "
         "ORDER BY source, solicitation, agency, subagency, posted DESC, native_id DESC"
     )
-    for key, same in groupby(rows, lambda r: tuple(r)[1:5]):
+    for _, same in groupby(rows, lambda r: tuple(r)[1:5]):
         notices = list(same)
-        groups = versions.split(notices) if key[1] else [[n] for n in notices]
+        groups = versions.split(notices) if notices[0]["solicitation"] else [[n] for n in notices]
         for group in groups:
             for position, notice in enumerate(group):
                 latest[notice["rowid"]] = int(position == 0)
@@ -270,6 +276,7 @@ def _sync(path: Path | str, source: Source, progress: Progress, everything: bool
         "VALUES (?, ?, 'running', ?, ?)",
         (source.key, now(), source.scope_id, since is None),
     ).lastrowid
+    assert run is not None  # an INSERT always gives one
     con.commit()
     status, message = "failed", STOPPED
     try:

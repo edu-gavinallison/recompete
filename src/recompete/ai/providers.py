@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -17,11 +19,16 @@ class AIError(Exception):
 class Model:
     id: str  # "claude:..." or "ollama:..."
     label: str
-    local: bool
+    local: bool  # the text stays on this computer
     max_chars: int  # how much source text to send
     # Dollars per million tokens. Zero for local models.
     input_price: float = 0
     output_price: float = 0
+    host: str = ""  # who runs it, when Ollama passes the text on to another computer
+
+    @property
+    def ollama(self) -> bool:
+        return self.id.startswith("ollama:")
 
     def public(self) -> dict:
         return asdict(self)
@@ -32,8 +39,41 @@ CLAUDE = Model("claude:claude-opus-5-6", "Claude Opus 5.6", False, 120_000, 4, 2
 
 
 def ollama_address() -> str:
-    host = os.environ.get("OLLAMA_HOST", "").strip() or "127.0.0.1:11434"
-    return (host if "://" in host else f"http://{host}").replace("0.0.0.0", "127.0.0.1")
+    """Where Ollama answers, reading OLLAMA_HOST the way Ollama does."""
+    given = os.environ.get("OLLAMA_HOST", "").strip()
+    scheme, found, rest = given.partition("://")
+    port = {"http": 80, "https": 443}.get(scheme, 11434) if found else 11434
+    if not found:
+        scheme, rest = "http", given
+    place, slash, path = rest.partition("/")
+    if place.count(":") > 1 and not place.startswith("["):
+        place = f"[{place}]"  # a bare IPv6 address
+    try:
+        parts = urlsplit(f"//{place}")
+        host, port = parts.hostname or "127.0.0.1", parts.port or port
+    except ValueError:
+        host = "127.0.0.1"
+    # These mean "every address" to a server, and nothing to a client.
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}:{port}{(slash + path).rstrip('/')}"
+
+
+def _is_this_computer(host: str) -> bool:
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _runs_elsewhere(entry: dict) -> str:
+    """Who gets the text, or "" when the model runs on this computer."""
+    if remote := entry.get("remote_host") or "":
+        return urlsplit(remote).hostname or remote
+    if entry.get("remote_model") or entry["name"].endswith(("-cloud", ":cloud")):
+        return "Ollama's cloud"
+    server = urlsplit(ollama_address()).hostname or ""
+    return "" if _is_this_computer(server) else server
 
 
 def claude_ready() -> bool:
@@ -54,8 +94,9 @@ def ollama_models() -> list[Model]:
         return []
     models = sorted(answer.get("models", []), key=lambda m: -m.get("size", 0))
     return [
-        Model(f"ollama:{m['name']}", m["name"], True, 24_000)
+        Model(f"ollama:{m['name']}", m["name"], not host, 24_000, host=host)
         for m in models
+        for host in [_runs_elsewhere(m)]
         if "bert" not in m.get("details", {}).get("family", "")  # search-only models can't write
     ]
 
@@ -80,7 +121,7 @@ def find(model_id: str) -> Model:
 
 def ask(model: Model, system: str, prompt: str, schema: dict) -> dict:
     """Ask for JSON that fits the schema. The model gets no tools and no other access."""
-    text = (_ollama if model.local else _claude)(model, system, prompt, schema)
+    text = (_ollama if model.ollama else _claude)(model, system, prompt, schema)
     try:
         answer = json.loads(text)
     except ValueError:

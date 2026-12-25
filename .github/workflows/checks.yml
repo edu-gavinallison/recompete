@@ -14,13 +14,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.15"]
+        include:
+          - os: ubuntu-latest
+            python: "3.11" # the oldest that is supported
     runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
+      - run: uv run mypy
       - run: uv run pytest
 
   web:
@@ -38,3 +45,16 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      # The package has to include the screens, and start.
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build --wheel
+      - name: Start the packaged app
+        run: |
+          uvx --from dist/*.whl recompete --no-browser --db "$RUNNER_TEMP/test.db" &
+          app=$!
+          curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-connrefused \
+            http://localhost:8484/ | grep '<div id="root">'
+          curl --silent --show-error --fail http://localhost:8484/api/status
+          # Left running, it would keep uv's cache locked and hold up the clean-up.
+          kill $app
+          wait $app || true

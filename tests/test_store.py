@@ -1,10 +1,11 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from conftest import later, make_contract, make_notice
 
 from recompete.models import Contract
 from recompete.sources import Source, SourceError
+from recompete.sources.sam import to_utc
 from recompete.store import db
 from recompete.store import queries as q
 
@@ -282,3 +283,69 @@ def test_databases_from_earlier_versions_are_upgraded(path, con):
         )
     db.initialise(path)
     update(path, ChangingSource([make_contract("a")]))
+
+
+def test_deadlines_stored_by_earlier_versions_are_corrected_once(path, load, con):
+    old = {
+        "2027-01-15": "2027-01-15T23:59:59Z",
+        "2027-01-15T16:00:00": "2027-01-15T16:00:00Z",
+        "2027-01-15T16:00:00Z": "2027-01-15T16:00:00Z",
+        "2027-01-15T11:00:00-05:00": "2027-01-15T16:00:00Z",
+        "": "",
+    }
+    load([make_notice(str(i), deadline=d, deadline_utc=old[d]) for i, d in enumerate(old)])
+    db.initialise(path)
+    db.initialise(path)
+    found = dict(con.execute("SELECT deadline, deadline_utc FROM notices").fetchall())
+    assert found == {d: to_utc(d) for d in old}
+
+
+def test_each_notice_filter_narrows_the_list(load, con):
+    today = date.today()
+    load(
+        [
+            make_notice("a", set_aside_code="SBA", posted=f"{today} 09:00:00"),
+            make_notice(
+                "b", set_aside_code="WOSB", posted=f"{today - timedelta(days=20)} 09:00:00"
+            ),
+        ]
+    )
+    assert notices(con, set_aside=["SBA"]) == ["fake-a"]
+    assert notices(con, posted_within=7) == ["fake-a"]
+    assert notices(con, posted_within=30) == ["fake-a", "fake-b"]
+
+
+def test_contracts_can_be_narrowed_by_value(load, con):
+    load([make_contract("small", amount=5e4), make_contract("big", amount=5e6)])
+    assert contracts(con, min_amount=1e6) == ["fake-big"]
+    assert contracts(con, max_amount=1e6) == ["fake-small"]
+
+
+def test_pages_continue_where_the_last_one_ended(load, con):
+    load([make_notice(f"n{i}", deadline_utc=later(i + 1)) for i in range(5)])
+    pages = [
+        ids(q.list_notices(con, q.NoticeFilter(), "deadline", page, size=2)) for page in (1, 2, 3)
+    ]
+    assert pages == [["fake-n0", "fake-n1"], ["fake-n2", "fake-n3"], ["fake-n4"]]
+
+
+def test_the_home_screen_counts_a_week_ahead(load, con):
+    load([make_notice(str(days), deadline_utc=later(days)) for days in (2, 6, 8, 60)])
+    with con:
+        con.execute("INSERT INTO matches SELECT id, 3, 1, '{}' FROM notices")
+    home = q.overview(con, 2)
+    assert (home["open"], home["due_soon"]) == (4, 2)
+
+
+def test_filter_menus_cover_every_stage(load, con):
+    load(
+        [
+            make_notice("a", state="GA", country="USA", set_aside_code="SBA", set_aside="Small"),
+            make_notice("award", kind="award", state="OH", country="USA", agency="Agency B"),
+            make_notice("abroad", state="GB-LND", country="GBR"),
+        ]
+    )
+    menus = q.facets(con)
+    assert [(s["value"], s["count"]) for s in menus["notice_states"]] == [("GA", 1), ("OH", 1)]
+    assert {a["value"] for a in menus["notice_agencies"]} == {"Agency A", "Agency B"}
+    assert [(s["value"], s["label"]) for s in menus["set_asides"]] == [("SBA", "Small")]

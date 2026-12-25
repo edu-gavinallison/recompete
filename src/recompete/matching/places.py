@@ -49,7 +49,7 @@ _COUNTRY = re.compile(
     r"Germany|Ghana|Greece|Greenland|Guatemala|Haiti|Honduras|Hungary|Iceland|India|Indonesia|"
     r"Iraq|Israel|Italy|Japan|Kazakhstan|Kenya|Kosovo|Kuwait|Latvia|Lithuania|Malaysia|Mongolia|"
     r"Morocco|Nepal|Netherlands|Nigeria|Norway|Okinawa|Oman|Pakistan|Panama|Paraguay|Philippines|"
-    r"Poland|Portugal|Qatar|Romania|Saudi Arabia|Senegal|Singapore|Slovakia|South Korea|Spain|"
+    r"Poland|Portugal|Qatar|Romania|Saudi(?: Arabia)?|Senegal|Singapore|Slovakia|South Korea|Spain|"
     r"Sweden|Switzerland|Tanzania|Thailand|Tunisia|Uganda|Ukraine|United Arab Emirates|"
     r"United Kingdom|Uzbekistan|Vietnam|Zambia)\b(?! City)",
     re.IGNORECASE,
@@ -70,8 +70,12 @@ def named_states(title: str) -> set[str]:
     return found
 
 
+def named_countries(text: str) -> set[str]:
+    return {name.lower().removesuffix(" arabia") for name in _COUNTRY.findall(text)}
+
+
 def _abroad(text: str) -> set[str]:
-    return {ABROAD} if _COUNTRY.search(text) else set()
+    return {ABROAD} if named_countries(text) else set()
 
 
 def stated_places(title: str, description: str) -> set[str]:

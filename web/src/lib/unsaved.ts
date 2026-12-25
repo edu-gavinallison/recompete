@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
-import type { Draft, Profile } from "./api";
+import type { Draft, Profile, SavedProfile } from "./api";
 
 /** Company edits that aren't saved yet. Kept here so that opening another screen doesn't lose them. */
 export interface Unsaved {
   profile: Profile;
+  /** The saved version these edits started from. */
+  base: SavedProfile | null;
   draft: Draft | null;
   /** Settings carried over into the draft, until they are dismissed. */
   kept: string[];
