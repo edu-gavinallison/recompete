@@ -18,7 +18,6 @@ import queue
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -258,20 +257,29 @@ class UsaSpendingSource(Source):
         client = self._client or httpx.Client(timeout=60, headers={"User-Agent": USER_AGENT})
         results: queue.Queue = queue.Queue(maxsize=50)
         stop = threading.Event()
+        waiting: queue.SimpleQueue = queue.SimpleQueue()
+        for job in jobs:
+            waiting.put(job)
 
-        def work(job: tuple[dict, date, date]) -> None:
-            try:
-                for batch in self._walk(client, *job, stop):
-                    results.put(batch)
-                results.put(None)
-            except Exception as err:  # handed to the consumer, which re-raises it
-                results.put(err)
+        def work() -> None:
+            while not stop.is_set():
+                try:
+                    job = waiting.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    for batch in self._walk(client, *job, stop):
+                        results.put(batch)
+                    results.put(None)
+                except Exception as err:  # handed to the consumer, which re-raises it
+                    results.put(err)
 
         progress(f"Asking USAspending for {noun}", 0)
-        pool = ThreadPoolExecutor(WORKERS)
+        # Daemon threads, because Python waits for a thread pool's before it exits.
+        # A download can take half an hour, and Ctrl+C has to stop it at once.
         try:
-            for job in jobs:
-                pool.submit(work, job)
+            for _ in range(min(WORKERS, len(jobs))):
+                threading.Thread(target=work, name="usaspending", daemon=True).start()
             finished = count = 0
             while finished < len(jobs):
                 item = results.get()
@@ -285,10 +293,8 @@ class UsaSpendingSource(Source):
                 progress(f"Found {count:,} {noun}", finished / len(jobs))
         finally:
             stop.set()
-            pool.shutdown(wait=False, cancel_futures=True)
             # Unblock any worker waiting for room in the queue.
             while not results.empty():
                 results.get_nowait()
             if self._client is None:
-                pool.shutdown(wait=True)
                 client.close()

@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -134,3 +136,20 @@ def test_walking_stops_at_contracts_without_an_end_date():
     meta = {"hasNext": True, "last_record_sort_value": None, "last_record_unique_id": 5}
     page = {"results": [row], "page_metadata": meta}
     assert fetch(lambda _: httpx.Response(200, json=page), days_back=0, days_ahead=1) == []
+
+
+def test_the_program_can_stop_during_a_download():
+    """Python waits for a thread pool's workers when it exits, so there must be none."""
+    script = """
+import threading, time
+from recompete.sources.usaspending import UsaSpendingSource
+def endless(self, *_):
+    while True:
+        time.sleep(0.05)
+        yield []
+UsaSpendingSource._walk = endless
+download = lambda: list(UsaSpendingSource().fetch(lambda *_: None))
+threading.Thread(target=download, daemon=True).start()
+time.sleep(0.5)
+"""
+    subprocess.run([sys.executable, "-c", script], timeout=15, check=True)

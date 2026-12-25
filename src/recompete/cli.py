@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
+import os
+import socket
 import sys
 import threading
 import webbrowser
@@ -44,7 +48,32 @@ def _sync(path: Path, keys: list[str], everything: bool) -> int:
     return 1 if failed else 0
 
 
+def _claim(port: int) -> socket.socket | None:
+    """The port, or None after explaining why it can't be used."""
+    claimed = socket.socket()
+    if os.name == "posix":  # elsewhere this would let two programs share the port
+        claimed.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        claimed.bind(("127.0.0.1", port))
+        claimed.listen()
+    except (OSError, OverflowError) as err:
+        claimed.close()
+        if getattr(err, "errno", None) == errno.EADDRINUSE:
+            print(
+                f"Port {port} is already in use. If Recompete is already running, open "
+                f"http://localhost:{port}\nTo use another port: recompete --port {port + 1}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"Port {port} can't be used: {err}", file=sys.stderr)
+        return None
+    return claimed
+
+
 def _serve(path: Path, port: int, open_browser: bool) -> int:
+    claimed = _claim(port)
+    if claimed is None:
+        return 1
     import uvicorn
 
     from recompete.api.app import create_app
@@ -54,7 +83,10 @@ def _serve(path: Path, port: int, open_browser: bool) -> int:
     print(f"Recompete is running at {address}\nData: {path}\nPress Ctrl+C to stop.")
     if open_browser:
         threading.Timer(1, webbrowser.open, [address]).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    # The page keeps connections open, so don't wait long for them to close.
+    config = uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=3)
+    with contextlib.suppress(KeyboardInterrupt):
+        uvicorn.Server(config).run(sockets=[claimed])
     return 0
 
 
@@ -75,7 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     path = args.db or db.default_path()
     if args.command == "sync":
-        return _sync(path, args.source, args.full)
+        try:
+            return _sync(path, args.source, args.full)
+        except KeyboardInterrupt:
+            print("\nStopped. What arrived so far is kept.", file=sys.stderr)
+            return 130
     return _serve(path, args.port, not args.no_browser)
 
 
