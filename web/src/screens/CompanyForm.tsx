@@ -232,7 +232,7 @@ export function CompanyForm(props: {
         {usable && preview.data ? (
           <div className={preview.isPlaceholderData ? "stale" : undefined}>
             <Found label="Open and early notices" levels={preview.data.notices} />
-            <Found label="Contracts coming up for bid" levels={preview.data.contracts} />
+            <Found label="Contracts near their end date" levels={preview.data.contracts} />
           </div>
         ) : preview.error ? (
           <p className="problem pad">{preview.error.message}</p>

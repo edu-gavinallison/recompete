@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
   calm,
-  daysUntil, due, endLabel, formatDeadline, monthEnd, parseMoney, tidyName, tidyTitle,
+  daysUntil, due, endLabel, formatDeadline, monthEnd, parseMoney, tidyName, tidyTitle, underLarger,
 } from "./format";
 
 const today = new Date(2026, 11, 24, 23, 30);
@@ -81,6 +81,13 @@ test("agency acronyms and company endings survive tidying", () => {
     "National Geospatial-Intelligence Agency (NGA)",
   );
   expect(tidyName("ACME SYSTEMS, LLC.")).toBe("Acme Systems, LLC");
+});
+
+test("orders under a larger contract are called that", () => {
+  expect(underLarger("DELIVERY ORDER")?.label).toBe("Order under a larger contract");
+  expect(underLarger("BPA CALL")?.label).toBe("Call under a purchase agreement");
+  expect(underLarger("DEFINITIVE CONTRACT")).toBeNull();
+  expect(underLarger("PURCHASE ORDER")).toBeNull(); // a small contract of its own
 });
 
 test("contract sizes are read the way people write them", () => {

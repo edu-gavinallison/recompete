@@ -69,7 +69,7 @@ export function Overview() {
         ) : (
           <p className="quiet pad">
             Nothing open fits right now. New notices arrive every day
-            {data.recompetes.count > 0 && ", and the contracts below come up for bid later"}.
+            {data.recompetes.count > 0 && ", and the contracts below end within a year"}.
           </p>
         )}
       </section>

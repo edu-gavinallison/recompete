@@ -53,6 +53,15 @@ stop Recompete and delete the file.
   and you can use the app meanwhile. Later updates fetch only what changed, with
   a full download every 30 days. `uv run recompete sync --full` forces one.
 
+**Not every one will be put out for bid.** About two thirds are orders and calls
+under a larger contract or agreement. The next one often goes to a company that
+already holds it, with no notice on SAM.gov. The app says so on each of these
+records.
+
+The contracts include construction and building repair, about one in eight. A
+contract's value is what the agency has committed so far, which can be less than
+its full worth.
+
 End dates are current ones. Option years that haven't been used yet can push
 them back, so check a contract's record before planning around its date.
 

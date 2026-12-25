@@ -171,6 +171,21 @@ export function monthEnd(month: string): string {
   return `${month}-${new Date(y, m, 0).getDate()}`;
 }
 
+/** Two thirds of the records are not contracts of their own, and often aren't advertised again. */
+export function underLarger(awardType: string): { label: string; note: string } | null {
+  if (awardType === "DELIVERY ORDER")
+    return {
+      label: "Order under a larger contract",
+      note: "This is an order under a larger contract. The next one often goes to a company that already holds that contract, with no notice on SAM.gov.",
+    };
+  if (awardType === "BPA CALL")
+    return {
+      label: "Call under a purchase agreement",
+      note: "This is a call under a purchase agreement. The next one often goes to a company that already holds the agreement, with no notice on SAM.gov.",
+    };
+  return null;
+}
+
 /** What past-due and recently edited contracts usually mean. */
 export function renewalSignal(endDate: string, lastModified: string): string | null {
   if (daysUntil(endDate) >= 0) return null;
