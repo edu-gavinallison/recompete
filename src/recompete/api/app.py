@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import threading
@@ -15,7 +16,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -284,8 +285,27 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         return saved
 
     @app.post("/api/profile/preview")
-    def preview_profile(con: Con, profile: profiles.Profile) -> dict:
-        return rules.preview(con, profile)
+    async def preview_profile(request: Request, con: Con, profile: profiles.Profile):
+        """Counts what would fit. Stops as soon as the page no longer waits for the answer.
+
+        The form asks again after every change, and counts nobody waits for would slow down a save.
+        """
+        unwanted = threading.Event()
+        con.set_progress_handler(unwanted.is_set, 1_000)
+        counting = asyncio.ensure_future(run_in_threadpool(rules.preview, con, profile))
+        # The body has been read, so the next message says that the page is gone.
+        gone = asyncio.ensure_future(request.receive())
+        try:
+            await asyncio.wait({counting, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if not counting.done():
+                unwanted.set()
+            return await counting
+        except sqlite3.OperationalError:
+            if not unwanted.is_set():
+                raise
+            return Response(status_code=499)  # nobody is there to read it
+        finally:
+            gone.cancel()
 
     @app.post("/api/profile/read-website")
     def read_website(request: WebsiteRequest) -> reading.Reading:

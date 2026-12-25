@@ -44,7 +44,8 @@ export function CompanyForm(props: {
 
   const preview = useQuery({
     queryKey: ["preview", settled],
-    queryFn: () => send<Preview>("POST", "/api/profile/preview", settled),
+    // Passing the signal stops the count for a version of the form that has since changed.
+    queryFn: ({ signal }) => send<Preview>("POST", "/api/profile/preview", settled, signal),
     placeholderData: keepPreviousData,
     retry: false,
   });

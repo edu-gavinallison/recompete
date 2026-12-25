@@ -100,3 +100,17 @@ test("closing the tab warns only while there are unsaved edits", async () => {
   await screen.findByText(/^Saved\./);
   expect(leaving()).toBe(false);
 });
+
+test("changing the form drops the count for the version before", async () => {
+  await open();
+  const counts = () => sent.filter((r) => r.path === "/api/profile/preview");
+  await waitFor(() => expect(counts().length).toBeGreaterThan(0));
+  server({ "POST /api/profile/preview": () => new Promise(() => {}) }).push = (...asked) => sent.push(...asked);
+  const before = counts().length;
+  await userEvent.type(await name(), " Tech");
+  await waitFor(() => expect(counts().length).toBe(before + 1));
+  const waiting = counts().at(-1)!;
+  expect(waiting.signal?.aborted).toBe(false);
+  await userEvent.type(await name(), " Two");
+  await waitFor(() => expect(waiting.signal?.aborted).toBe(true));
+});

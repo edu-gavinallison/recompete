@@ -226,7 +226,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, init);
-  } catch {
+  } catch (error) {
+    if (init?.signal?.aborted) throw error; // a newer request took its place
     throw new Error("Recompete isn't running. Start it again from your terminal.");
   }
   if (!response.ok) {
@@ -241,9 +242,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const get = <T>(path: string, params?: URLSearchParams) =>
   request<T>(params?.size ? `${path}?${params}` : path);
 
-export const send = <T>(method: "POST" | "PUT", path: string, body: unknown) =>
+export const send = <T>(method: "POST" | "PUT", path: string, body: unknown, signal?: AbortSignal) =>
   request<T>(path, {
     method,
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

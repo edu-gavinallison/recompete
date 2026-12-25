@@ -1,3 +1,5 @@
+import asyncio
+import sqlite3
 import time
 
 import pytest
@@ -182,3 +184,42 @@ def test_broken_addresses_are_explained(client, address):
     answer = client.post("/api/profile/read-website", json={"address": address})
     assert answer.status_code == 422
     assert "Enter a web address" in answer.json()["detail"]
+
+
+def test_counting_stops_when_nobody_waits_for_it(path, monkeypatch):
+    """The form drops a count when it changes, and a pile of dropped counts held up saving."""
+    outcome = []
+
+    def count_for_long(con, _profile):
+        try:
+            con.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000000)"
+                "SELECT max(i) FROM n"
+            ).fetchone()
+            outcome.append("finished")
+        except sqlite3.OperationalError:
+            outcome.append("stopped")
+            raise
+
+    monkeypatch.setattr(rules, "preview", count_for_long)
+    app = create_app(path)
+    body = b'{"keywords": ["help desk"]}'
+    messages = [{"type": "http.request", "body": body}, {"type": "http.disconnect"}]
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/profile/preview", "query_string": b"",
+        "headers": [(b"host", b"localhost"), (b"content-type", b"application/json")],
+    }  # fmt: skip
+
+    async def leave():
+        async def receive():
+            if len(messages) == 1:
+                await asyncio.sleep(0.2)
+            return messages.pop(0) if messages else await asyncio.Event().wait()
+
+        async def send(_):
+            pass
+
+        await app(scope, receive, send)
+
+    asyncio.run(leave())
+    assert outcome == ["stopped"]
