@@ -205,6 +205,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         runs = queries.last_runs(con)
         return {
             "version": __version__,
+            "has_data": queries.has_data(con),
             "sources": [
                 {
                     "key": s.key,
@@ -222,9 +223,15 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
             raise HTTPException(404, "No source with that name.")
         return {"started": manager.start(key)}
 
-    @app.get("/api/facets")
-    def facets(con: Con) -> dict:
-        return queries.facets(con)
+    @app.get("/api/facets/notices")
+    def notice_facets(con: Con, f: Annotated[queries.NoticeFilter, Depends(notice_filter)]) -> dict:
+        return queries.notice_facets(con, f)
+
+    @app.get("/api/facets/contracts")
+    def contract_facets(
+        con: Con, f: Annotated[queries.ContractFilter, Depends(contract_filter)]
+    ) -> dict:
+        return queries.contract_facets(con, f)
 
     @app.get("/api/notices")
     def notices(

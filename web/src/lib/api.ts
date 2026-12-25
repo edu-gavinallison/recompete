@@ -131,13 +131,14 @@ export interface Choice {
   count: number;
 }
 
-export interface Facets {
-  notice_agencies: Choice[];
-  notice_states: Choice[];
+/** Choices for the filter menus. The counts are for the list on screen. */
+export interface NoticeFacets {
+  agencies: Choice[];
+  states: Choice[];
   set_asides: Choice[];
-  contract_agencies: Choice[];
-  contract_states: Choice[];
 }
+
+export type ContractFacets = Omit<NoticeFacets, "set_asides">;
 
 export interface Month {
   month: string;

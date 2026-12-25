@@ -59,7 +59,7 @@ export function CompanyForm(props: {
       setBase(saved);
       client.setQueryData(["profile"], saved);
       client.invalidateQueries({
-        predicate: (q) => ["overview", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
+        predicate: (q) => ["overview", "facets", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
       });
       props.onSaved();
     },

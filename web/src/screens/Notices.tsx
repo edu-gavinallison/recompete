@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { type Facets, get, type Notice, type NoticeRow, type Page } from "../lib/api";
+import { get, type Notice, type NoticeFacets, type NoticeRow, type Page } from "../lib/api";
 import {
   due, formatDate, formatDeadline, money, shortDate, tidyName, tidyTitle,
 } from "../lib/format";
@@ -60,7 +60,7 @@ const FIELD_NAMES: Record<string, string> = {
   description: "Description",
 };
 
-export function Notices({ facets }: { facets?: Facets }) {
+export function Notices() {
   const { params, update } = useUrl();
   const { fit } = useShow();
   const query = apiParams(params, "show");
@@ -78,6 +78,12 @@ export function Notices({ facets }: { facets?: Facets }) {
   );
   const search = useCallback((q: string) => update({ q, page: null, id: null }, true), [update]);
   const stage = params.get("stage") ?? "live";
+  const shape = new URLSearchParams({ stage, ...(fit && { fit: String(fit) }) });
+  const { data: facets } = useQuery({
+    queryKey: ["facets", "notices", shape.toString()],
+    queryFn: () => get<NoticeFacets>("/api/facets/notices", shape),
+    placeholderData: keepPreviousData,
+  });
 
   return (
     <>
@@ -101,7 +107,7 @@ export function Notices({ facets }: { facets?: Facets }) {
         />
         <PickMany
           name="Agency"
-          choices={facets?.notice_agencies ?? []}
+          choices={facets?.agencies ?? []}
           selected={params.getAll("agency")}
           format={tidyName}
           onChange={(agency) => filter({ agency })}
@@ -120,7 +126,7 @@ export function Notices({ facets }: { facets?: Facets }) {
         />
         <PickMany
           name="State"
-          choices={facets?.notice_states ?? []}
+          choices={facets?.states ?? []}
           selected={params.getAll("state")}
           onChange={(state) => filter({ state })}
         />

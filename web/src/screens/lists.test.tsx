@@ -31,6 +31,8 @@ beforeEach(() => {
     "GET /api/profile": () => profile,
     "GET /api/notices": () => page([notice("near", 5.5), notice("next", 6 * 24), notice("far", 40 * 24)]),
     "GET /api/contracts": () => page([contract("order", "DELIVERY ORDER"), contract("own", "DEFINITIVE CONTRACT")]),
+    "GET /api/facets/notices": () => ({ agencies: [{ value: "Agency", count: 3 }], states: [], set_asides: [] }),
+    "GET /api/facets/contracts": () => ({ agencies: [], states: [] }),
     "GET /api/contracts/timeline": () => [
       { month: "2030-02", count: 2, amount: 10 },
       { month: "2030-03", count: 1, amount: 5 },
@@ -81,4 +83,14 @@ test("an order is told apart from a contract of its own", async () => {
   const labels = new Set(screen.getAllByText("Order under a larger contract").map((l) => l.closest("a, tr, li, button")?.textContent));
   expect(labels.size).toBeGreaterThan(0);
   for (const row of labels) expect(row).not.toContain("Contract own");
+});
+
+test("the filter menus are asked for the stage and fit on screen", async () => {
+  history.replaceState(null, "", "/opportunities?stage=award&agency=Gone");
+  show(<Notices />);
+  await waitFor(() => expect(last("/api/facets/notices")).toEqual({ stage: "award", fit: "2" }));
+  // A choice this stage has none of can still be cleared.
+  await userEvent.click(screen.getByRole("button", { name: /Gone/ }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: /Gone/ }));
+  await waitFor(() => expect(location.search).toBe("?stage=award"));
 });

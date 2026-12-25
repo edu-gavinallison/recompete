@@ -1,5 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
-import { type Facets, get } from "./lib/api";
 import { link } from "./lib/links";
 import { useProfile } from "./lib/profile";
 import { useUnsaved } from "./lib/unsaved";
@@ -50,9 +48,8 @@ export function App() {
   const unsaved = useUnsaved();
   const status = useStatus();
   const profile = useProfile();
-  const facets = useQuery({ queryKey: ["facets"], queryFn: () => get<Facets>("/api/facets") });
   const active = PAGES.find((p) => p.path === path)?.path ?? "/";
-  const noData = facets.data && !facets.data.notice_agencies.length && !facets.data.contract_agencies.length;
+  const noData = status.data && !status.data.has_data;
 
   return (
     <div className="app">
@@ -72,13 +69,13 @@ export function App() {
       </header>
       <main key={active}>
         {status.error && <p className="banner">{status.error.message}</p>}
-        {facets.data && !noData && <Incomplete />}
+        {status.data && !noData && <Incomplete />}
         {noData ? (
           <Welcome />
         ) : profile.isPending ? null : active === "/opportunities" ? (
-          <Notices facets={facets.data} />
+          <Notices />
         ) : active === "/recompetes" ? (
-          <Contracts facets={facets.data} />
+          <Contracts />
         ) : active === "/company" ? (
           <Company />
         ) : (

@@ -337,7 +337,7 @@ def test_the_home_screen_counts_a_week_ahead(load, con):
     assert (home["open"], home["due_soon"]) == (4, 2)
 
 
-def test_filter_menus_cover_every_stage(load, con):
+def test_filter_menus_count_what_the_list_shows(load, con):
     load(
         [
             make_notice("a", state="GA", country="USA", set_aside_code="SBA", set_aside="Small"),
@@ -345,10 +345,30 @@ def test_filter_menus_cover_every_stage(load, con):
             make_notice("abroad", state="GB-LND", country="GBR"),
         ]
     )
-    menus = q.facets(con)
-    assert [(s["value"], s["count"]) for s in menus["notice_states"]] == [("GA", 1), ("OH", 1)]
-    assert {a["value"] for a in menus["notice_agencies"]} == {"Agency A", "Agency B"}
+    menus = q.notice_facets(con, q.NoticeFilter(stage="all"))
+    assert [(s["value"], s["count"]) for s in menus["states"]] == [("GA", 1), ("OH", 1)]
+    assert {a["value"]: a["count"] for a in menus["agencies"]} == {"Agency A": 2, "Agency B": 1}
     assert [(s["value"], s["label"]) for s in menus["set_asides"]] == [("SBA", "Small")]
+    for stage in ("live", "award"):
+        for agency in q.notice_facets(con, q.NoticeFilter(stage=stage))["agencies"]:
+            assert agency["count"] == len(notices(con, stage=stage, agency=[agency["value"]]))
+    assert q.notice_facets(con, q.NoticeFilter(fit=1))["agencies"] == []
+
+
+def test_contract_menus_count_what_the_list_shows(load, con):
+    load(
+        [
+            make_contract("ended", end_date="2020-01-31", state="OH"),
+            make_contract(
+                "ours", end_date="2030-01-31", state="GA", agency="A", funding_agency="B"
+            ),
+            make_contract("theirs", end_date="2030-02-28", state="GA", agency="B"),
+        ],
+        full_snapshot=False,
+    )
+    menus = q.contract_facets(con, q.ContractFilter(ends_from=date(2025, 1, 1)))
+    assert [(a["value"], a["count"]) for a in menus["agencies"]] == [("B", 2), ("A", 1)]
+    assert [(s["value"], s["count"]) for s in menus["states"]] == [("GA", 2)]
 
 
 @pytest.mark.parametrize(
