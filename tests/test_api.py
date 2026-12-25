@@ -1,6 +1,8 @@
 import asyncio
 import sqlite3
+import threading
 import time
+from pathlib import Path
 
 import pytest
 from conftest import FakeSource, make_notice
@@ -226,12 +228,23 @@ def test_counting_stops_when_nobody_waits_for_it(path, monkeypatch):
     assert outcome == ["stopped"]
 
 
-def test_a_sync_makes_the_links_again(client, monkeypatch):
-    made = []
-    monkeypatch.setattr(app_module.links, "refresh", made.append)
+def test_a_sync_makes_the_links_again(client, path, monkeypatch):
+    for thread in threading.enumerate():
+        if thread.name == "links":
+            thread.join()  # the app makes them when it starts, too
+    made = []  # by database, since a sync from an earlier test may still be busy
+
+    def refresh(con):
+        made.append(Path(con.execute("PRAGMA database_list").fetchone()["file"]).resolve())
+
+    monkeypatch.setattr(app_module.links, "refresh", refresh)
     client.post("/api/sync/fake")
     finish(client)
-    assert len(made) == 1
+    for _ in range(200):  # the links come after the download is done
+        if client.get("/api/status").json()["sources"][0]["progress"] is None:
+            break
+        time.sleep(0.02)
+    assert made.count(path.resolve()) == 1
 
 
 def test_another_program_on_this_computer_cannot_write(client):
