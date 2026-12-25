@@ -33,13 +33,31 @@ GROUPS = [
 ]
 
 
+def _spans(term: str, group: list[str]) -> list[tuple[int, int]]:
+    """Where the term uses the group's words. Overlapping finds become one span."""
+    found = sorted(
+        m.span()
+        for known in group
+        for m in re.finditer(rf"\b{re.escape(known)}(?:s|es)?\b", term, re.IGNORECASE)
+    )
+    spans: list[tuple[int, int]] = []
+    for start, end in found:
+        if spans and start < spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
+        else:
+            spans.append((start, end))
+    return spans
+
+
 def others(term: str) -> list[str]:
     """The same phrase in other words: "trash removal" gives "refuse removal" and so on."""
     found = []
     for group in GROUPS:
-        for known in group:
-            swap = re.compile(rf"\b{re.escape(known)}(?:s|es)?\b", re.IGNORECASE)
-            if swap.search(term):
-                found += [swap.sub(other, term) for other in group if other != known]
-                break
+        for start, end in _spans(term, group):
+            written = term[start:end].lower()
+            found += [
+                term[:start] + other + term[end:]
+                for other in group
+                if written not in (other, f"{other}s", f"{other}es")
+            ]
     return found

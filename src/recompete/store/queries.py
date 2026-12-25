@@ -322,7 +322,7 @@ def get_contract(con: sqlite3.Connection, contract_id: str) -> dict | None:
 
 
 def overview(con: sqlite3.Connection, fit: int) -> dict:
-    """The home screen: what fits, what closes next, and which contracts end this year."""
+    """The home screen: what fits, what closes next, and which contracts end within a year."""
     today = date.today()
     ahead = ContractFilter(fit=fit, ends_from=today, ends_to=today + timedelta(days=365))
     where = contract_where(ahead)

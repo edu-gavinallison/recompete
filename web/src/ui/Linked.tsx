@@ -12,6 +12,7 @@ function shared({ reasons: r }: Link, holder: string) {
     <>
       Same {list(same.filter(Boolean))}. Both say <strong>{list(r.words)}</strong>
       {r.holder && `, and the notice mentions ${holder}`}.
+      {r.apart && ` They give different states (${r.apart}), which can be the office’s and the site’s.`}
     </>
   );
 }

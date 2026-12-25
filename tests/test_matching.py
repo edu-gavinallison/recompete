@@ -2,7 +2,7 @@ import pytest
 from conftest import later, make_contract, make_notice
 from pydantic import ValidationError
 
-from recompete.matching import rules
+from recompete.matching import rules, synonyms
 from recompete.matching.places import ABROAD, mentioned_states, named_states, stated_places
 from recompete.matching.profile import Profile, save
 from recompete.store import db, queries
@@ -249,3 +249,17 @@ def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
     monkeypatch.setattr(rules, "match_contracts", slow)
     assert rules.refresh(con) == 1
     assert [r["record_id"] for r in con.execute("SELECT record_id FROM matches")] == ["fake-b"]
+
+
+@pytest.mark.parametrize(
+    "term, expected",
+    [
+        ("security guard services", ["guard services", "security guard"]),
+        ("armed security guards", ["armed guard services"]),
+        ("trash removal", ["refuse removal", "garbage removal", "solid waste removal"]),
+        ("Custodial", ["janitorial"]),
+        ("welding", []),
+    ],
+)
+def test_other_names_for_the_same_work(term, expected):
+    assert synonyms.others(term) == expected

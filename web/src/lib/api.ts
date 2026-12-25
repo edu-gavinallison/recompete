@@ -30,7 +30,7 @@ export interface Fit {
 /** Why a notice and a contract are linked. */
 export interface Link {
   link: "named" | "likely";
-  reasons: { words: string[]; holder: boolean; office: boolean; place: string };
+  reasons: { words: string[]; holder: boolean; office: boolean; place: string; apart?: string };
 }
 
 export interface LinkedNotice extends Link {

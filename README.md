@@ -101,7 +101,9 @@ kinds of link, and each shows its reasons:
 - **Named:** the notice gives the contract's number.
 - **Likely:** the notice and contract share a type of work, telling words, and
   dates and places that don't conflict. They come from the same buying office,
-  or from the same department when nearly all the words match.
+  or from the same department when nearly all the words match. An office and its
+  site can be in different states, so when the wording is nearly the same, a
+  different state is shown and not treated as a conflict.
 
 On the data of 24 December 2026 there were 363 links, 306 of them likely. Two
 checks of the likely ones:
@@ -114,7 +116,9 @@ checks of the likely ones:
   wrong one, and proposed nothing the other 25 times.
 
 So no link doesn't mean no replacement is out, and a likely link is a lead to
-check. Construction, one-off ship repairs and goods are never linked.
+check. Construction,
+building maintenance and repair (service codes Y and Z), one-off ship repairs
+and goods are never linked as likely.
 
 ## AI, if you want it
 
