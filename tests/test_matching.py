@@ -297,3 +297,23 @@ def test_phrase_counts_add_up_to_what_is_found(con, load):
     found = rules.preview(con, Profile(keywords=["help desk"]))
     assert (found["notices"]["good"], found["contracts"]["good"]) == (1, 1)
     assert found["keywords"] == {"help desk": 2}
+
+
+@pytest.mark.parametrize(
+    "code, status",
+    [("8A", "8a"), ("8AN", "8a"), ("HZC", "hubzone"), ("HZS", "hubzone"), ("SDVOSBS", "sdvosb")],
+)
+def test_a_set_aside_is_open_only_to_its_kind_of_business(code, status):
+    assert rules.may_bid(code, ["small", status])
+    assert not rules.may_bid(code, ["small"])
+
+
+def test_work_abroad_is_left_out_when_states_are_chosen(score):
+    abroad = make_notice(title="Help desk", country="DEU")
+    assert score(abroad)
+    assert score(abroad, states=["TX"]) is None
+
+
+def test_excluded_words_leave_contracts_out(score):
+    assert score(make_contract())
+    assert score(make_contract(), exclude=["support"]) is None

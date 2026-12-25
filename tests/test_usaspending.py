@@ -153,3 +153,33 @@ threading.Thread(target=download, daemon=True).start()
 time.sleep(0.5)
 """
     subprocess.run([sys.executable, "-c", script], timeout=15, check=True)
+
+
+def test_a_refusal_is_reported_at_once():
+    asked = []
+
+    def refuse(request):
+        asked.append(request)
+        return httpx.Response(403)
+
+    with pytest.raises(SourceError, match="HTTP 403"):
+        fetch(refuse, days_back=0, days_ahead=1)
+    assert len(asked) == 1
+
+
+def test_only_services_are_asked_for_and_the_state_is_kept():
+    filters = []
+
+    def handler(request):
+        filters.append(json.loads(request.content)["filters"])
+        row = {
+            "generated_internal_id": "A1",
+            "End Date": date.today().isoformat(),
+            "Place of Performance State Code": "OH",
+        }
+        last = {"hasNext": False, "last_record_sort_value": "None", "last_record_unique_id": None}
+        return httpx.Response(200, json={"results": [row], "page_metadata": last})
+
+    [found] = {c.id: c for c in fetch(handler, days_back=0, days_ahead=0)}.values()
+    assert found.state == "OH"
+    assert all(f["psc_codes"] for f in filters)

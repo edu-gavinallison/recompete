@@ -1,3 +1,4 @@
+import json
 from datetime import date, timedelta
 
 import pytest
@@ -218,3 +219,22 @@ def test_a_contract_named_in_a_notice_is_linked_whatever_the_work(found):
     text = "This replaces contract 36C25222C0044."
     [link] = found(notice(psc="Z2AA", description=text), contract(psc="Z2AA"))
     assert link["kind"] == "named"
+
+
+def test_a_standing_invitation_is_not_a_replacement(found):
+    assert found(notice(title=f"Broad Agency Announcement: {TITLE}"), contract()) == []
+
+
+def test_half_alike_is_enough_only_when_the_holder_is_named(found):
+    vague = {"title": "Elevator Maintenance, Hines Laundry Kitchen"}
+    assert found(notice(**vague), contract()) == []
+    named = notice(**vague, description="The work is now done by Otis Elevator Company.")
+    [link] = found(named, contract())
+    assert json.loads(link["reasons"])["holder"] is True
+
+
+def test_a_notice_for_one_numbered_part_needs_that_part(found):
+    part = notice(title=f"{TITLE}, NSN 6110-01-660-8072")
+    assert found(part, contract()) == []
+    same = contract(description="ELEVATOR MAINTENANCE HINES LAUNDRY ANNEX NSN 6110016608072")
+    assert len(found(part, same)) == 1

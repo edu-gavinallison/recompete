@@ -7,6 +7,7 @@ from conftest import FakeSource, make_notice
 from fastapi.testclient import TestClient
 
 from recompete.ai import drafting, providers
+from recompete.api import app as app_module
 from recompete.api.app import create_app
 from recompete.matching import rules
 from recompete.sources import SourceError
@@ -223,3 +224,24 @@ def test_counting_stops_when_nobody_waits_for_it(path, monkeypatch):
 
     asyncio.run(leave())
     assert outcome == ["stopped"]
+
+
+def test_a_sync_makes_the_links_again(client, monkeypatch):
+    made = []
+    monkeypatch.setattr(app_module.links, "refresh", made.append)
+    client.post("/api/sync/fake")
+    finish(client)
+    assert len(made) == 1
+
+
+def test_another_program_on_this_computer_cannot_write(client):
+    """Another port on localhost counts as the same site."""
+    headers = {"sec-fetch-site": "same-site"}
+    assert client.post("/api/sync/fake", headers=headers).status_code == 403
+
+
+def test_the_app_knows_when_there_is_no_data_yet(client):
+    assert client.get("/api/status").json()["has_data"] is False
+    client.post("/api/sync/fake")
+    finish(client)
+    assert client.get("/api/status").json()["has_data"] is True

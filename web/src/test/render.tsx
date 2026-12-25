@@ -3,6 +3,12 @@ import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, vi } from "vitest";
 
+// The page can scroll in a browser, but not here.
+if (typeof window !== "undefined") {
+  Element.prototype.scrollTo ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

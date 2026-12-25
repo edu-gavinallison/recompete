@@ -23,14 +23,28 @@ const contract = (id: string, award_type: string): ContractRow => ({
 } as unknown as ContractRow);
 
 let profile: unknown;
+let pages: number;
 let sent: Sent[];
 beforeEach(() => {
   profile = { ...EMPTY, keywords: ["help desk"], updated: "v1" };
-  const page = (items: unknown[]) => ({ total: items.length, page: 1, page_size: 50, everything: null, items });
+  pages = 1;
+  const page = (items: unknown[]) => ({ total: pages > 1 ? pages * 50 : items.length, page: 1, page_size: 50, everything: null, items });
   sent = server({
     "GET /api/profile": () => profile,
     "GET /api/notices": () => page([notice("near", 5.5), notice("next", 6 * 24), notice("far", 40 * 24)]),
-    "GET /api/contracts": () => page([contract("order", "DELIVERY ORDER"), contract("own", "DEFINITIVE CONTRACT")]),
+    "GET /api/contracts": () => page([
+      { ...contract("order", "DELIVERY ORDER"), replacement_out: 1 },
+      contract("own", "DEFINITIVE CONTRACT"),
+    ]),
+    "GET /api/contracts/order": () => ({
+      ...contract("order", "DELIVERY ORDER"),
+      description: "Contract order", start_date: "2026-01-01", funding_agency: "", last_modified: "2026-01-01",
+      notices: [{
+        id: "near", title: "Elevator upkeep", kind: "open", type_label: "Solicitation", posted: "2026-12-01",
+        deadline: "", deadline_utc: "", link: "likely",
+        reasons: { words: ["elevator"], holder: false, office: true, place: "" },
+      }],
+    }),
     "GET /api/facets/notices": () => ({ agencies: [{ value: "Agency", count: 3 }], states: [], set_asides: [] }),
     "GET /api/facets/contracts": () => ({ agencies: [], states: [] }),
     "GET /api/contracts/timeline": () => [
@@ -93,4 +107,40 @@ test("the filter menus are asked for the stage and fit on screen", async () => {
   await userEvent.click(screen.getByRole("button", { name: /Gone/ }));
   await userEvent.click(await screen.findByRole("checkbox", { name: /Gone/ }));
   await waitFor(() => expect(location.search).toBe("?stage=award"));
+});
+
+test("typing in the search box searches", async () => {
+  show(<Notices />);
+  await userEvent.type(screen.getByRole("searchbox", { name: /Search/ }), "roof");
+  await waitFor(() => expect(last("/api/notices").q).toBe("roof"));
+});
+
+test("a value range is sent as its lowest or highest amount", async () => {
+  show(<Contracts />);
+  const value = await screen.findByRole("combobox", { name: "Value" });
+  await userEvent.selectOptions(value, "$5M and up");
+  await waitFor(() => expect(last("/api/contracts").min_amount).toBe("5000000"));
+  await userEvent.selectOptions(value, "Under $250K");
+  await waitFor(() => expect(last("/api/contracts").max_amount).toBe("250000"));
+  expect(last("/api/contracts").min_amount).toBeUndefined();
+});
+
+test("Next goes one page further", async () => {
+  pages = 3;
+  show(<Notices />);
+  await userEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(last("/api/notices").page).toBe("2"));
+  expect(await screen.findByText("Page 2 of 3")).toBeTruthy();
+});
+
+test("a contract opens with its notices and a warning about larger agreements", async () => {
+  show(<Contracts />);
+  await screen.findAllByText("Contract order");
+  // Only the one with a replacement says so.
+  expect(screen.getAllByText("Possible replacement is out")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("link", { name: /Contract order/ }));
+  expect(await screen.findByRole("heading", { name: "Possible replacement" })).toBeTruthy();
+  const details = screen.getByRole("region", { name: "Details" });
+  expect(details.textContent).toContain("Elevator upkeep");
+  expect(details.querySelector(".note")?.textContent).toMatch(/larger/);
 });

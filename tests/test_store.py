@@ -3,6 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from conftest import later, make_contract, make_notice
 
+from recompete.matching import rules
+from recompete.matching.profile import Profile, save
 from recompete.models import Contract
 from recompete.sources import Source, SourceError
 from recompete.sources.sam import to_utc
@@ -401,3 +403,87 @@ def test_a_bid_stays_listed_until_it_is_replaced(load, con, after, listed):
         ]
     )
     assert notices(con, stage="all") == [f"fake-{listed}"]
+
+
+def test_changed_text_is_recorded(load, con):
+    load([make_notice(description="Old scope")])
+    load([make_notice(description="New scope")])
+    [change] = q.get_notice(con, "fake-n1")["changes"]
+    assert (change["field"], change["old"], change["new"]) == (
+        "description",
+        "Old scope",
+        "New scope",
+    )
+
+
+def test_the_latest_change_comes_first(load, con):
+    for number, title in enumerate(["First", "Second", "Third"]):
+        load([make_notice(title=title)])
+        with con:  # all in one second otherwise
+            con.execute(
+                "UPDATE notice_changes SET at = ? WHERE new = ?", (f"2026-01-0{number + 1}", title)
+            )
+    assert [c["new"] for c in q.get_notice(con, "fake-n1")["changes"]] == ["Third", "Second"]
+
+
+def test_stages_keep_awards_and_past_deadlines_apart(load, con):
+    load(
+        [
+            make_notice("award", kind="award", deadline="", deadline_utc=""),
+            make_notice("early", kind="early"),
+            make_notice("undated", kind="early", deadline="", deadline_utc=""),
+            make_notice("over", kind="early", deadline=later(-2), deadline_utc=later(-2)),
+        ]
+    )
+    assert notices(con, stage="award") == ["fake-award"]
+    assert notices(con, stage="early") == ["fake-early", "fake-undated"]
+
+
+def test_lists_come_in_the_order_asked_for(load, con):
+    load(
+        [
+            make_notice("a", title="Help desk", posted="2026-01-01 09:00:00"),
+            make_notice("b", description="Help desk, IT support.", posted="2026-01-03 09:00:00"),
+            make_notice("c", title="Help desk, IT support", posted="2026-01-02 09:00:00"),
+        ]
+    )
+    ends = {"soon": "2027-01-31", "next": "2027-02-28"}
+    work = {"soon": "NETWORK CABLES", "next": "HELP DESK"}
+    load(
+        [make_contract(id, end_date=ends[id], description=work[id]) for id in ends],
+        full_snapshot=False,
+    )
+    assert notices(con, "newest") == ["fake-b", "fake-c", "fake-a"]
+    with con:
+        save(con, Profile(keywords=["help desk", "IT support"], naics=["5415"]))
+    rules.refresh(con)
+    assert notices(con, "fit", fit=1) == ["fake-c", "fake-a", "fake-b"]
+    assert contracts(con, "fit", fit=1) == ["fake-next", "fake-soon"]
+
+
+def test_a_value_range_stops_before_its_upper_end(load, con):
+    """The next range starts there, so a contract is in one of them."""
+    load([make_contract("a", amount=1_000_000)], full_snapshot=False)
+    assert contracts(con, max_amount=1_000_000) == []
+    assert contracts(con, min_amount=1_000_000) == ["fake-a"]
+
+
+def test_the_home_screen_ranks_who_pays(load, con):
+    load(
+        [
+            make_contract("a", end_date=later(60)[:10], agency="Buyer", funding_agency="Payer"),
+            make_contract("b", end_date=later(60)[:10], agency="Buyer", amount=5),
+        ],
+        full_snapshot=False,
+    )
+    with con:
+        save(con, Profile(keywords=["help desk"]))
+    rules.refresh(con)
+    assert [a["value"] for a in q.overview(con, 1)["agencies"]] == ["Payer", "Buyer"]
+
+
+def test_the_place_of_the_data_can_be_chosen(monkeypatch, tmp_path):
+    monkeypatch.setenv("RECOMPETE_DB", str(tmp_path / "mine.db"))
+    assert db.default_path() == tmp_path / "mine.db"
+    monkeypatch.delenv("RECOMPETE_DB")
+    assert db.default_path().name == "recompete.db"
