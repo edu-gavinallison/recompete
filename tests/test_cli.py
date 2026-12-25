@@ -30,6 +30,19 @@ def test_a_port_in_use_is_explained_before_anything_starts(tmp_path, capsys, ope
     assert not opened
 
 
+@pytest.mark.parametrize("family, host", [(socket.AF_INET, ""), (socket.AF_INET6, "::1")])
+def test_a_program_a_browser_would_open_instead_is_noticed(family, host, capsys):
+    try:
+        other = socket.socket(family)
+        other.bind((host, 0))
+    except OSError:
+        pytest.skip("this computer has no IPv6")
+    with other:
+        other.listen()
+        assert cli._claim(other.getsockname()[1]) is None
+    assert "already in use" in capsys.readouterr().err
+
+
 def test_an_impossible_port_is_explained(tmp_path, capsys, opened):
     assert cli.main(["--port", "99999", "--db", str(tmp_path / "a.db")]) == 1
     assert "Port 99999 can't be used" in capsys.readouterr().err

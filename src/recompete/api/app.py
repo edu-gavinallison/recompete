@@ -171,7 +171,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     finally:
         con.close()
     manager = SyncManager(path, sources)
-    # Data downloaded by an earlier version has no links yet. This takes seconds.
+    # Links from an earlier version are out of date or missing. Making them takes seconds.
     threading.Thread(target=links.fill, args=(path,), name="links", daemon=True).start()
 
     app = FastAPI(title="Recompete", version=__version__, docs_url="/api/docs", redoc_url=None)

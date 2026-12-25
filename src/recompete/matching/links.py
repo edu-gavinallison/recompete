@@ -25,6 +25,8 @@ from recompete.matching.places import NAMES, named_countries, named_states
 from recompete.store import db
 
 NAMED, LIKELY = "named", "likely"
+# Raise this when the rules change, so that links made by the old ones are made again.
+RULES = 2
 
 # How alike the wording has to be, from 0 to 1, before a link is worth showing.
 ALIKE = 0.67
@@ -208,12 +210,15 @@ def _in_time(notice: sqlite3.Row, contract: sqlite3.Row) -> bool:
 
 class Finder:
     def __init__(self, contracts: Iterable[sqlite3.Row]):
-        self.contracts = [r for r in contracts if is_repeatable(r["psc"])]
+        everything = list(contracts)
+        self.contracts = [r for r in everything if is_repeatable(r["psc"])]
         self.words = {r["id"]: stems(r["description"]) for r in self.contracts}
         self.by_number: dict[str, list[sqlite3.Row]] = defaultdict(list)
         self.by_office: dict[str, list[sqlite3.Row]] = defaultdict(list)
-        for r in self.contracts:
+        # A notice can name any contract. Only the guesses are limited to repeatable work.
+        for r in everything:
             self.by_number[squash(r["award_id"])].append(r)
+        for r in self.contracts:
             if office := office_of(r["award_id"]):
                 self.by_office[office].append(r)
         self.by_word: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
@@ -348,14 +353,15 @@ def refresh(con: sqlite3.Connection) -> int:
     with con:
         con.execute("DELETE FROM links")
         con.executemany("INSERT INTO links VALUES (?, ?, ?, ?, ?)", (link.row for link in found))
+        con.execute(f"PRAGMA user_version = {RULES}")
     return len(found)
 
 
 def fill(path: Path | str) -> None:
-    """Make the links if there have never been any, as in data from an earlier version."""
+    """Make the links again if an earlier version made them, or never did."""
     con = db.connect(path)
     try:
-        if not con.execute("SELECT EXISTS (SELECT 1 FROM links)").fetchone()[0]:
+        if con.execute("PRAGMA user_version").fetchone()[0] != RULES:
             refresh(con)
     finally:
         con.close()

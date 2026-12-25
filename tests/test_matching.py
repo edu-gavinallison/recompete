@@ -256,6 +256,7 @@ def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
     [
         ("security guard services", ["guard services", "security guard"]),
         ("armed security guards", ["armed guard services"]),
+        ("security guard service", ["guard services", "security guard"]),
         ("trash removal", ["refuse removal", "garbage removal", "solid waste removal"]),
         ("Custodial", ["janitorial"]),
         ("welding", []),

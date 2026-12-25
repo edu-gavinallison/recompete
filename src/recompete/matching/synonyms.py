@@ -38,7 +38,9 @@ def _spans(term: str, group: list[str]) -> list[tuple[int, int]]:
     found = sorted(
         m.span()
         for known in group
-        for m in re.finditer(rf"\b{re.escape(known)}(?:s|es)?\b", term, re.IGNORECASE)
+        for m in re.finditer(
+            rf"\b{re.escape(known.removesuffix('s'))}(?:s|es)?\b", term, re.IGNORECASE
+        )
     )
     spans: list[tuple[int, int]] = []
     for start, end in found:
