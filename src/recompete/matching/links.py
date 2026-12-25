@@ -109,7 +109,7 @@ def office_of(number: str) -> str:
 
 def stems(text: str) -> dict[str, str]:
     """The telling words in a text: a rough stem for comparing, and the word as written."""
-    found = {}
+    found: dict[str, str] = {}
     for word in re.findall(r"[a-z][a-z0-9]{2,}", text.lower()):
         if word in COMMON:
             continue
@@ -226,7 +226,7 @@ class Finder:
         seen = Counter(w for words in self.words.values() for w in words)
         total = len(self.contracts) + 1
         # Rare words count for more than common ones.
-        self.weight = defaultdict(lambda: math.log(total) ** 2)
+        self.weight: defaultdict[str, float] = defaultdict(lambda: math.log(total) ** 2)
         self.weight.update({w: math.log(total / (1 + n)) ** 2 for w, n in seen.items()})
 
     def _alike(self, a: Iterable[str], b: Iterable[str]) -> float:

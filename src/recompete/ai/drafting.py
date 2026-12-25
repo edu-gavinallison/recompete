@@ -212,7 +212,8 @@ def draft(model: Model, text: str) -> dict:
     answer = _tidy(ask(model, SYSTEM, f"<company_text>\n{sent}\n</company_text>", SCHEMA))
     plain = _plain(sent)
 
-    services, unproven = [], []
+    services: list[dict] = []
+    unproven: list[dict] = []
     for service in answer["services"]:
         if not in_text(service["quote"], plain):
             service["quote"] = find_support(service["quote"], sent, answer["name"])

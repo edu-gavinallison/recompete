@@ -257,7 +257,7 @@ class UsaSpendingSource(Source):
         client = self._client or httpx.Client(timeout=60, headers={"User-Agent": USER_AGENT})
         results: queue.Queue = queue.Queue(maxsize=50)
         stop = threading.Event()
-        waiting: queue.SimpleQueue = queue.SimpleQueue()
+        waiting: queue.SimpleQueue[tuple[dict, date, date]] = queue.SimpleQueue()
         for job in jobs:
             waiting.put(job)
 

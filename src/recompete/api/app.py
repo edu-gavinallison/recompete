@@ -277,11 +277,11 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
             raise HTTPException(422, "Add at least one keyword or industry code.")
         profile = profiles.Profile.model_validate(sent.model_dump(exclude={"updated"}))
         try:
-            profiles.replace(con, profile, sent.updated)
+            saved = profiles.replace(con, profile, sent.updated)
         except profiles.Outdated:
             raise HTTPException(409, "Your company was changed in another window.") from None
         rules.refresh(con)
-        return profiles.load(con)
+        return saved
 
     @app.post("/api/profile/preview")
     def preview_profile(con: Con, profile: profiles.Profile) -> dict:

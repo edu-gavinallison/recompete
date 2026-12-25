@@ -66,7 +66,8 @@ class Profile(BaseModel):
     def consistent(self) -> Profile:
         if "large" in self.statuses and len(self.statuses) > 1:
             raise ValueError("A company can't be both large and certified small.")
-        if None not in (self.min_value, self.max_value) and self.min_value > self.max_value:
+        low, high = self.min_value, self.max_value
+        if low is not None and high is not None and low > high:
             raise ValueError("The smallest contract value is above the largest.")
         return self
 
@@ -82,18 +83,20 @@ def load(con: sqlite3.Connection) -> dict | None:
     return json.loads(row["data"]) | {"updated": row["updated"]}
 
 
-def replace(con: sqlite3.Connection, profile: Profile, read: str | None) -> None:
+def replace(con: sqlite3.Connection, profile: Profile, read: str | None) -> dict:
     """Save, unless the profile is no longer the one that was read. None means there was none."""
     with con:
         con.execute("BEGIN IMMEDIATE")
         if (load(con) or {}).get("updated") != read:
             raise Outdated
-        save(con, profile)
+        return save(con, profile)
 
 
-def save(con: sqlite3.Connection, profile: Profile) -> None:
+def save(con: sqlite3.Connection, profile: Profile) -> dict:
+    updated = datetime.now(UTC).isoformat(timespec="microseconds")
     con.execute(
         "INSERT INTO profile (id, data, updated) VALUES (1, ?, ?) "
         "ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
-        (profile.model_dump_json(), datetime.now(UTC).isoformat(timespec="microseconds")),
+        (profile.model_dump_json(), updated),
     )
+    return profile.model_dump() | {"updated": updated}

@@ -133,7 +133,7 @@ def read_csv(path: Path, progress: Progress | None = None) -> Iterator[Notice]:
     csv.field_size_limit(10_000_000)
     size = path.stat().st_size or 1
     with path.open("rb") as raw:
-        text = codecs.getreader("utf-8")(raw, errors="cp1252_fallback")
+        text = codecs.getreader("utf-8")(raw, "cp1252_fallback")
         reader = csv.DictReader(text)
         missing = REQUIRED - set(reader.fieldnames or [])
         if missing:
