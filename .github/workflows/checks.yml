@@ -51,6 +51,10 @@ jobs:
       - name: Start the packaged app
         run: |
           uvx --from dist/*.whl recompete --no-browser --db "$RUNNER_TEMP/test.db" &
+          app=$!
           curl --silent --show-error --fail --retry 30 --retry-delay 1 --retry-connrefused \
             http://localhost:8484/ | grep '<div id="root">'
           curl --silent --show-error --fail http://localhost:8484/api/status
+          # Left running, it would keep uv's cache locked and hold up the clean-up.
+          kill $app
+          wait $app || true
