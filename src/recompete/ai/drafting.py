@@ -95,22 +95,104 @@ def find_support(claim: str, text: str, name: str = "") -> str:
     return best[:300] if len(wanted) >= 2 and share >= 0.7 else ""
 
 
-# What a quote has to say before it counts as evidence of each certification.
+# What a sentence has to say before it counts as evidence of each certification.
 PROOF = {
-    "small": r"small\b.{0,20}\bbusiness|\b8\s*\(a\)|\b8a\b|hub\s?zone|sdvosb|wosb|vosb",
-    "8a": r"\b8\s*\(a\)|\b8-?a\b",
+    "small": r"\bsmall\b[^.;]{0,20}\bbusiness\b|\b8\s*\(a\)|\b8a\b|hub\s?zone|sdvosb|wosb|vosb",
+    "8a": r"\b8\s*\(a\)|\b8-?a\b(?!\s*[-\u2013]\s*\d)",
     "hubzone": r"hub\s?zone",
-    "sdvosb": r"service[\s-]*disabled|sdvosb",
-    "vosb": r"veteran\w*\b.{0,30}\bowned|owned\b.{0,30}\bveteran|vosb",
-    "wosb": r"\bwom[ae]n\b.{0,30}\bowned|owned\b.{0,30}\bwom[ae]n|wosb",
+    "sdvosb": r"service[\s-]*disabled[\s,-]*veteran[^.;]{0,30}(?:\bowned|\bbusiness\b)|sdvosb"
+    r"|owned\b[^.;]{0,30}\bservice[\s-]*disabled",
+    "vosb": r"veteran\w*\b[^.;]{0,30}\bowned|owned\b[^.;]{0,30}\bveteran|vosb",
+    "wosb": r"\bwom[ae]n\b[^.;]{0,30}\bowned|owned\b[^.;]{0,30}\bwom[ae]n|wosb",
     "edwosb": r"edwosb|economically[\s-]*disadvantaged[\s-]*wom[ae]n",
-    "native": r"\b(?:native|trib|indian).{0,40}\bowned|owned\b.{0,40}\b(?:native|trib|indian)"
-    r"|native corporation|native hawaiian organization",
+    "native": r"\b(?:native|trib|indian)[^.;]{0,40}\bowned"
+    r"|owned\b[^.;]{0,40}\b(?:native|trib|indian)|native corporation|native hawaiian organization",
 }
+# "Not only" is no denial.
+DENIED = re.compile(
+    r"\b(?:not(?! (?:only|just|merely))|never|no longer|without)\b|n['\u2019]t\b", re.IGNORECASE
+)
+NOT_YET_OR_ANYMORE = re.compile(
+    r"\b(?:(?:eligible|appl(?:y|ied|ying)|application) for|pending|seeking|pursuing|"
+    r"working towards?|former(?:ly)?|previously|expired|graduated? (?:from|of))\s+(?:\w+\s+){0,3}$",
+    re.IGNORECASE,
+)
+DENIED_AFTER = re.compile(
+    r"\W*(?:certifi\w+|status)?\W*(?:is\s+)?(?:no|none|n/a|pending|expired|applied)\b",
+    re.IGNORECASE,
+)
+# "We help woman-owned firms" is about customers.
+FOR_OTHERS = re.compile(
+    r"\b(?:for|to|among|between|help(?:s|ed|ing)?|serv(?:e|es|ed|ing)|assist(?:s|ed|ing)?|"
+    r"support(?:s|ed|ing)?|every|your|other|local|many)\s+"
+    r"(?:(?:an?|the|your|our|other|local|many|certified|small)\s+)*$",
+    re.IGNORECASE,
+)
+OTHERS_AFTER = re.compile(
+    r"[\s-]*(?:owned)?\s*(?:(?:small|certified|disadvantaged|and)\s+){0,3}(?:businesses|firms|companies|owners?|customers?|clients?|"
+    r"loans?|administration)\b",
+    re.IGNORECASE,
+)
+# "Suite 8A"
+NUMBERED = re.compile(
+    r"\b(?:suite|ste|unit|apt|room|rm|gate|floor|building|bldg|section|exhibit|appendix|form|page|"
+    r"route|exit|class|type|size)\b\W*$",
+    re.IGNORECASE,
+)
 
 
-def proves(quote: str, status: str) -> bool:
-    return re.search(PROOF[status], quote, re.IGNORECASE) is not None
+def proves(sentence: str, status: str) -> bool:
+    """Whether the sentence says the company holds this, and not that it doesn't or others do."""
+    for found in re.finditer(PROOF[status], sentence, re.IGNORECASE):
+        # Only this part of the sentence: "not HUBZone certified, but a small business".
+        before = re.split(r"[.;:!?]|\bbut\b|\bhowever\b", sentence[: found.start()])[-1]
+        after = sentence[found.end() :]
+        if DENIED.search(before) or NOT_YET_OR_ANYMORE.search(before) or DENIED_AFTER.match(after):
+            continue
+        if FOR_OTHERS.search(before) or OTHERS_AFTER.match(after):
+            continue
+        if "(" not in found[0] and NUMBERED.search(before):
+            continue
+        return True
+    return False
+
+
+def _words(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _items(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _texts(value: object) -> list[str]:
+    return [text for v in _items(value) if (text := _words(v))]
+
+
+def _tidy(answer: dict) -> dict:
+    """The answer in the shape that was asked for. Small models don't always keep to it."""
+    services = [s for s in _items(answer.get("services")) if isinstance(s, dict)]
+    certifications = [c for c in _items(answer.get("certifications")) if isinstance(c, dict)]
+    return {
+        "name": _words(answer.get("name"))[:120],
+        "summary": _words(answer.get("summary"))[:2000],
+        "naics": _texts(answer.get("naics")),
+        "states": [s for s in _texts(answer.get("states")) if s in STATES],
+        "services": [
+            {
+                "name": _words(s.get("name")),
+                "quote": _words(s.get("quote")),
+                "keywords": _texts(s.get("keywords"))[:4],
+            }
+            for s in services
+            if _words(s.get("name"))
+        ][:10],
+        "certifications": [
+            {"status": c["status"], "quote": _words(c.get("quote"))}
+            for c in certifications
+            if _words(c.get("status")) in PROOF
+        ],
+    }
 
 
 def about(service: dict) -> bool:
@@ -127,13 +209,13 @@ def about(service: dict) -> bool:
 
 def draft(model: Model, text: str) -> dict:
     sent = text[: model.max_chars]
-    answer = ask(model, SYSTEM, f"<company_text>\n{sent}\n</company_text>", SCHEMA)
+    answer = _tidy(ask(model, SYSTEM, f"<company_text>\n{sent}\n</company_text>", SCHEMA))
     plain = _plain(sent)
 
     services, unproven = [], []
-    for service in answer.get("services", [])[:10]:
+    for service in answer["services"]:
         if not in_text(service["quote"], plain):
-            service["quote"] = find_support(service["quote"], sent, answer.get("name", ""))
+            service["quote"] = find_support(service["quote"], sent, answer["name"])
         if not service["quote"] or not about(service):
             # Small models quote the wrong sentence. Look for one that names the service.
             service["quote"] = find_support(service["name"], sent)
@@ -144,24 +226,28 @@ def draft(model: Model, text: str) -> dict:
             f"{model.label} didn't find any services it could back up with that text. Try a page "
             "or file that lists what the company does, or a different model."
         )
-    claimed = [c for c in answer.get("certifications", []) if c["status"] in PROOF]
+    claimed = answer["certifications"]
+    said = sentences(sent)
     for c in claimed:
-        if not (in_text(c["quote"], plain) and proves(c["quote"], c["status"])):
-            c["quote"] = next((s for s in sentences(sent) if proves(s, c["status"])), "")[:300]
+        # The quote can leave out the "not" before it, so the whole sentence has to agree.
+        quoted = _plain(c["quote"])
+        whole = [s for s in said if quoted and f" {quoted} " in f" {_plain(s)} "]
+        if not any(proves(s, c["status"]) for s in whole) or not proves(c["quote"], c["status"]):
+            c["quote"] = next((s for s in said if proves(s, c["status"])), "").strip()[:300]
     certifications = [c for c in claimed if c["quote"]]
     held = {c["status"] for c in certifications}
-    keywords = [k.strip()[:80] for s in services for k in s["keywords"][:4] if len(k.strip()) >= 2]
+    keywords = [k[:80] for s in services for k in s["keywords"] if len(k) >= 2]
     try:
         profile = Profile(
-            name=answer.get("name", "")[:120],
-            summary=answer.get("summary", "")[:2000],
+            name=answer["name"],
+            summary=answer["summary"],
             keywords=keywords[:60],
-            naics=[c for c in answer.get("naics", []) if len(c) == 6 and c in industries()][:6],
+            naics=[c for c in answer["naics"] if len(c) == 6 and c in industries()][:6],
             statuses=[c["status"] for c in certifications],
-            states=answer.get("states", []),
+            states=answer["states"],
         )
     except ValidationError:
-        profile = Profile(name=answer.get("name", "")[:120], keywords=[])
+        profile = Profile(name=answer["name"], keywords=[])
     return {
         "profile": profile.model_dump(),
         "services": services,

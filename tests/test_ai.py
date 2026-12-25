@@ -290,6 +290,27 @@ def test_a_real_quote_about_something_else_is_no_evidence(monkeypatch):
         ("Owned by a Navy veteran", "vosb", True),
         ("We plant native grasses", "native", False),
         ("A tribally owned company", "native", True),
+        ("We help small businesses grow", "small", False),
+        ("Lending for small business owners", "small", False),
+        ("Registered with the Small Business Administration", "small", False),
+        ("We are a small business serving many customers", "small", True),
+        ("A small disadvantaged business", "small", True),
+        ("Visit us at 12 Main Street, Suite 8A", "8a", False),
+        ("Open 8a-5p", "8a", False),
+        ("SBA Section 8(a) certified", "8a", True),
+        ("8a certified since 2020", "8a", True),
+        ("We are not HUBZone certified", "hubzone", False),
+        ("We aren’t yet a HUBZone company", "hubzone", False),
+        ("HUBZone certification: pending", "hubzone", False),
+        ("We have applied for HUBZone status", "hubzone", False),
+        ("Not HUBZone certified, but a small business", "small", True),
+        ("We are not only HUBZone certified", "hubzone", True),
+        ("Led by former Navy officers, we are an SDVOSB", "sdvosb", True),
+        ("Application support from a HUBZone firm", "hubzone", True),
+        ("A firm with HUBZone certification", "hubzone", True),
+        ("We support women-owned businesses", "wosb", False),
+        ("We employ service-disabled veterans", "sdvosb", False),
+        ("Formerly an 8(a) participant", "8a", False),
     ],
 )
 def test_which_words_prove_a_certification(quote, status, proven):
@@ -342,3 +363,48 @@ def test_a_remote_ollama_model_is_still_asked_through_ollama(monkeypatch):
     monkeypatch.setattr(providers, "_ollama", lambda *_: '{"a": 1}')
     monkeypatch.setattr(providers, "_claude", lambda *_: pytest.fail("sent to Claude"))
     assert providers.ask(remote, "s", "p", {}) == {"a": 1}
+
+
+def test_a_quote_that_leaves_out_the_denial_proves_nothing(monkeypatch):
+    text = "We are not HUBZone certified at this time. We mow lawns at federal sites."
+    answer_with(
+        monkeypatch,
+        services=[
+            {"name": "Mowing", "quote": "We mow lawns at federal sites", "keywords": ["lawn care"]}
+        ],
+        certifications=[{"status": "hubzone", "quote": "HUBZone certified"}],
+    )
+    found = drafting.draft(LOCAL, text)
+    assert found["profile"]["statuses"] == []
+    assert found["unproven_certifications"] == ["hubzone"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"services": None},
+        {"services": "help desk"},
+        {"services": [None, "help desk", {"quote": "x"}, {"name": 5}]},
+        {},
+    ],
+)
+def test_answers_in_the_wrong_shape_are_explained(monkeypatch, changes):
+    monkeypatch.setattr(drafting, "ask", lambda *_: changes)
+    with pytest.raises(AIError, match="didn't find any services"):
+        drafting.draft(LOCAL, TEXT)
+
+
+def test_the_usable_part_of_an_odd_answer_is_used(monkeypatch):
+    service = {"name": "Help desk", "quote": "We run help desks for county agencies"}
+    answer_with(
+        monkeypatch,
+        name=None,
+        summary=["x"],
+        services=[service, service | {"keywords": ["help desk", None, 5]}],
+        naics=None,
+        certifications=[{"status": None}, "small", {"status": "wosb"}],
+        states=["FL", "Narnia", 3],
+    )
+    profile = drafting.draft(LOCAL, TEXT)["profile"]
+    assert (profile["name"], profile["summary"], profile["naics"]) == ("", "", [])
+    assert (profile["keywords"], profile["states"]) == (["help desk"], ["FL"])
