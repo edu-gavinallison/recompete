@@ -1,6 +1,8 @@
 import io
 import json
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
 import pytest
@@ -212,7 +214,7 @@ def test_claims_without_a_real_quote_are_dropped(monkeypatch):
 
 
 def test_ollama_answer_in_the_thinking_field(monkeypatch):
-    def post(url, json, timeout):
+    def post(url, json, timeout, trust_env):
         assert json["format"] == {"type": "object"}
         return httpx.Response(200, json={"message": {"content": "", "thinking": '{"a": 1}'}})
 
@@ -408,3 +410,40 @@ def test_the_usable_part_of_an_odd_answer_is_used(monkeypatch):
     profile = drafting.draft(LOCAL, TEXT)["profile"]
     assert (profile["name"], profile["summary"], profile["naics"]) == ("", "", [])
     assert (profile["keywords"], profile["states"]) == (["help desk"], ["FL"])
+
+
+def test_text_for_this_computer_never_goes_through_a_proxy(monkeypatch):
+    """A proxy set for the internet would otherwise receive the company's text."""
+    seen: list[str] = []
+
+    class Server(BaseHTTPRequestHandler):
+        def answer(self):
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            seen.append(self.path)  # a proxy is asked for the full address
+            body = b'{"message": {"content": "{}"}, "models": [{"name": "small"}]}'
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Server) as proxy:
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_port}")
+        monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{proxy.server_port}")
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:1")  # nothing answers there
+        assert providers.ollama_models() == []
+        with pytest.raises(AIError, match="stopped answering"):
+            providers.ask(LOCAL, "system", "We mow lawns.", {})
+        assert seen == []
+        # An Ollama on another computer may need the proxy.
+        monkeypatch.setenv("OLLAMA_HOST", "http://gpu.example")
+        assert [m.host for m in providers.ollama_models()] == ["gpu.example"]
+        assert seen == ["http://gpu.example/api/tags"]
+        proxy.shutdown()
