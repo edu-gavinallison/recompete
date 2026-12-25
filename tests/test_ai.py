@@ -209,3 +209,51 @@ def test_a_real_quote_about_something_else_is_no_evidence(monkeypatch):
 )
 def test_which_words_prove_a_certification(quote, status, proven):
     assert drafting.proves(quote, status) is proven
+
+
+def ollama_lists(monkeypatch, *entries, host=""):
+    monkeypatch.setenv("OLLAMA_HOST", host)
+    answer = httpx.Response(200, json={"models": list(entries)}, request=httpx.Request("GET", "x:"))
+    monkeypatch.setattr(providers.httpx, "get", lambda *_, **__: answer)
+    return [(m.local, m.host) for m in providers.ollama_models()]
+
+
+@pytest.mark.parametrize(
+    "entry, host, expected",
+    [
+        ({"name": "qwen3:8b"}, "", (True, "")),
+        ({"name": "qwen3:8b"}, "0.0.0.0", (True, "")),
+        ({"name": "big", "remote_host": "https://ollama.com:443"}, "", (False, "ollama.com")),
+        ({"name": "gpt-oss:120b-cloud"}, "", (False, "Ollama's cloud")),
+        ({"name": "qwen3:8b"}, "192.168.1.9:11434", (False, "192.168.1.9")),
+        ({"name": "qwen3:8b"}, "http://gpu.example", (False, "gpu.example")),
+    ],
+)
+def test_only_models_on_this_computer_are_called_local(monkeypatch, entry, host, expected):
+    assert ollama_lists(monkeypatch, entry, host=host) == [expected]
+
+
+@pytest.mark.parametrize(
+    "given, address",
+    [
+        ("", "http://127.0.0.1:11434"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),
+        ("localhost", "http://localhost:11434"),
+        (":11500", "http://127.0.0.1:11500"),
+        ("::1", "http://[::1]:11434"),
+        ("[::]:11434", "http://[::1]:11434"),
+        ("http://gpu.example", "http://gpu.example:80"),
+        ("https://gpu.example/ollama/", "https://gpu.example:443/ollama"),
+        ("localhost:nonsense", "http://127.0.0.1:11434"),
+    ],
+)
+def test_reads_the_ollama_address_like_ollama_does(monkeypatch, given, address):
+    monkeypatch.setenv("OLLAMA_HOST", given)
+    assert providers.ollama_address() == address
+
+
+def test_a_remote_ollama_model_is_still_asked_through_ollama(monkeypatch):
+    remote = Model("ollama:big", "big", False, 24_000, host="ollama.com")
+    monkeypatch.setattr(providers, "_ollama", lambda *_: '{"a": 1}')
+    monkeypatch.setattr(providers, "_claude", lambda *_: pytest.fail("sent to Claude"))
+    assert providers.ask(remote, "s", "p", {}) == {"a": 1}

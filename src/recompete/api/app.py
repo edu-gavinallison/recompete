@@ -299,11 +299,11 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     def draft_profile(request: DraftRequest, con: Con) -> dict:
         model = providers.find(request.model)
         draft = drafting.draft(model, request.text)
-        if model.local:
+        if model.ollama:
             # Small models make up industry codes. Use the ones agencies put on this kind of work.
             wanted = profiles.Profile.model_validate({"keywords": draft["profile"]["keywords"]})
             draft["profile"]["naics"] = rules.preview(con, wanted)["suggested_naics"]
-        return {**draft, "codes_from_records": model.local}
+        return {**draft, "codes_from_records": model.ollama}
 
     @app.get("/api/ai")
     def ai() -> dict:

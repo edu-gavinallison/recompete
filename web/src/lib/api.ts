@@ -201,7 +201,10 @@ export interface Draft {
 export interface Model {
   id: string;
   label: string;
+  /** True only when the text stays on this computer. */
   local: boolean;
+  /** Who runs the model, when Ollama passes the text on to another computer. */
+  host: string;
   max_chars: number;
   input_price: number;
   output_price: number;

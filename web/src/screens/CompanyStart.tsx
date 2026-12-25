@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Draft, get, type Model, type Models, type Reading, readDocument, send } from "../lib/api";
 import { number } from "../lib/format";
+import { chosenModel, whereTextGoes } from "../lib/models";
 
 type From = "website" | "document" | "words";
 const CHOICES: [From, string][] = [
@@ -30,7 +31,7 @@ export function CompanyStart(props: {
   const [picked, setPicked] = useState(localStorage.getItem("model") ?? "");
   const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<Models>("/api/ai"), staleTime: 0 });
   const models = ai.data?.models ?? [];
-  const model = models.find((m) => m.id === picked) ?? models[0];
+  const model = chosenModel(models, picked);
 
   const read = useMutation({
     mutationFn: async (): Promise<Reading> => {
@@ -40,7 +41,8 @@ export function CompanyStart(props: {
     },
   });
   const write = useMutation({
-    mutationFn: (text: string) => send<Draft>("POST", "/api/profile/draft", { text, model: model?.id }),
+    mutationFn: (sent: { text: string; model: Model }) =>
+      send<Draft>("POST", "/api/profile/draft", { text: sent.text, model: sent.model.id }),
     onSuccess: props.onDraft,
   });
   const busy = read.isPending || write.isPending;
@@ -48,10 +50,12 @@ export function CompanyStart(props: {
     from === "website" ? address.trim().length > 3 : from === "document" ? file !== null : words.trim().length >= 200;
   const error = read.error ?? write.error;
 
-  const start = async () => {
+  // The model is fixed when the button is pressed. The list can change while a website is read,
+  // and the text must only go where the person was told it would.
+  const start = async (model: Model) => {
     write.reset();
     const found = await read.mutateAsync().catch(() => null);
-    if (found) write.mutate(found.text);
+    if (found) write.mutate({ text: found.text, model });
   };
 
   return (
@@ -68,7 +72,7 @@ export function CompanyStart(props: {
         className="panel startform"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && model && !busy) start();
+          if (ready && model && !busy) start(model);
         }}
       >
         <div className="segments" role="group" aria-label="Where to read from">
@@ -128,32 +132,32 @@ export function CompanyStart(props: {
 
         {ai.isPending && <p className="quiet">Looking for AI models</p>}
         {ai.data && models.length === 0 && <NoModels ai={ai.data} onRetry={() => ai.refetch()} />}
-        {model && (
+        {models.length > 0 && (
           <label className="field">
             <span>Read it with</span>
             <select
               className="input"
-              value={model.id}
+              value={model?.id ?? ""}
               disabled={busy}
               onChange={(e) => {
                 setPicked(e.target.value);
                 localStorage.setItem("model", e.target.value);
               }}
             >
+              {!model && <option value="">Choose a model</option>}
               {models.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label}
-                  {m.local ? " (on this computer)" : ""}
+                  {m.local ? " (on this computer)" : m.host && ` (${m.host})`}
                 </option>
               ))}
             </select>
             <small>
-              {model.local
-                ? "Free. The text stays on this computer. Usually takes a minute or two."
-                : `Sends the text to Anthropic, which keeps it for 30 days. Costs ${cost(
-                    model,
-                    from === "words" ? words.length : 40_000,
-                  )} or less.`}
+              {!model
+                ? "The model you used before isn’t available. Start Ollama again, or choose another."
+                : model.local || model.host
+                  ? whereTextGoes(model)
+                  : `${whereTextGoes(model)} Costs ${cost(model, from === "words" ? words.length : 40_000)} or less.`}
             </small>
           </label>
         )}
@@ -166,7 +170,7 @@ export function CompanyStart(props: {
                 ? "Reading"
                 : `Read ${number(read.data?.text.length ?? 0)} characters${
                     (read.data?.read.length ?? 0) > 1 ? ` from ${read.data?.read.length} pages` : ""
-                  }. ${model?.label} is writing your profile.`}
+                  }. ${write.variables?.model.label ?? "The model"} is writing your profile.`}
             </p>
           </div>
         ) : (
