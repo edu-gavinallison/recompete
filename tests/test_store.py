@@ -349,3 +349,35 @@ def test_filter_menus_cover_every_stage(load, con):
     assert [(s["value"], s["count"]) for s in menus["notice_states"]] == [("GA", 1), ("OH", 1)]
     assert {a["value"] for a in menus["notice_agencies"]} == {"Agency A", "Agency B"}
     assert [(s["value"], s["label"]) for s in menus["set_asides"]] == [("SBA", "Small")]
+
+
+@pytest.mark.parametrize(
+    "after, listed",
+    [
+        ([("special", "other", 5)], "bid"),
+        ([("early", "early", 5)], "bid"),
+        ([("special", "other", 5), ("second", "other", 5)], "bid"),
+        ([("award", "award", 5)], "award"),
+        ([("special", "other", 5), ("award", "award", 5)], "award"),
+        ([("amended", "open", 20)], "amended"),
+        ([("closed", "open", -1)], "closed"),
+        ([("closed", "open", -1), ("special", "other", 5)], "special"),
+    ],
+)
+def test_a_bid_stays_listed_until_it_is_replaced(load, con, after, listed):
+    """Each case posts more notices under the number of a bid that is open for 10 more days."""
+    posted = [("bid", "open", 10), *after]
+    load(
+        [
+            make_notice(
+                id,
+                kind=kind,
+                solicitation="S1",
+                posted=f"2026-01-0{n + 1}",
+                deadline=later(days),
+                deadline_utc=later(days),
+            )
+            for n, (id, kind, days) in enumerate(posted)
+        ]
+    )
+    assert notices(con, stage="all") == [f"fake-{listed}"]

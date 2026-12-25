@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS notices (
   award_number TEXT NOT NULL, award_amount REAL, awardee TEXT NOT NULL,
   contact_name TEXT NOT NULL, contact_email TEXT NOT NULL, contact_phone TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
-  -- 0 when a newer notice exists for the same solicitation.
+  -- 0 when another notice is listed for the same solicitation, usually a newer one.
   latest INTEGER NOT NULL DEFAULT 1,
   first_seen TEXT NOT NULL, changed_at TEXT NOT NULL, last_run INTEGER NOT NULL
 );
