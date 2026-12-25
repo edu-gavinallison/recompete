@@ -11,3 +11,17 @@ export function whereTextGoes(model: Model): string {
   if (model.host) return `Sends the text to ${model.host}, so it leaves this computer.`;
   return "Sends the text to Anthropic, which normally keeps it for 30 days.";
 }
+
+/**
+ * What a draft costs, or nothing for a model without a price. Roughly four characters to a token,
+ * and about 2,500 tokens of answer. The length is null when the text hasn't been read yet.
+ */
+export function estimate(model: Model, length: number | null): string {
+  if (!model.input_price) return "";
+  const chars = Math.min(length ?? model.max_chars, model.max_chars);
+  const cents = Math.ceil(((chars / 4 + 1500) * model.input_price + 2500 * model.output_price) / 10_000);
+  const price = cents === 1 ? "1 cent" : `${cents} cents`;
+  return length === null
+    ? ` Costs up to about ${price}, depending on how much text there is.`
+    : ` Costs about ${price}.`;
+}

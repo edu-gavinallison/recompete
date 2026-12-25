@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Draft, get, type Model, type Models, type Reading, readDocument, send } from "../lib/api";
 import { number } from "../lib/format";
-import { chosenModel, whereTextGoes } from "../lib/models";
+import { chosenModel, estimate, whereTextGoes } from "../lib/models";
 
 type From = "website" | "document" | "words";
 const CHOICES: [From, string][] = [
@@ -10,13 +10,6 @@ const CHOICES: [From, string][] = [
   ["document", "Document"],
   ["words", "Describe it"],
 ];
-
-/** Roughly four characters to a token, and about 2,500 tokens of answer. */
-function cost(model: Model, chars: number): string {
-  const cents =
-    ((Math.min(chars, model.max_chars) / 4 + 1500) * model.input_price + 2500 * model.output_price) / 10_000;
-  return cents < 1 ? "under 1 cent" : `about ${Math.ceil(cents)} cents`;
-}
 
 export function CompanyStart(props: {
   replacing: boolean;
@@ -155,9 +148,7 @@ export function CompanyStart(props: {
             <small>
               {!model
                 ? "The model you used before isn’t available. Start Ollama again, or choose another."
-                : model.local || model.host
-                  ? whereTextGoes(model)
-                  : `${whereTextGoes(model)} Costs ${cost(model, from === "words" ? words.length : 40_000)} or less.`}
+                : `${whereTextGoes(model)}${estimate(model, from === "words" ? words.length : null)}`}
             </small>
           </label>
         )}
