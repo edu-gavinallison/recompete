@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { get, type NoticeRow, type Overview as Data } from "../lib/api";
-import { daysUntil, dueLabel, money, number, shortDate, tidyName, tidyTitle } from "../lib/format";
+import { due, money, number, shortDate, tidyName, tidyTitle } from "../lib/format";
 import { link } from "../lib/links";
 import { stateName, statusLabel, useIndustries, useProfile } from "../lib/profile";
 import { navigate } from "../lib/url";
@@ -8,7 +8,6 @@ import { DataStatus } from "../ui/DataStatus";
 import { Fit } from "../ui/Fit";
 import { LoadProblem, When } from "../ui/Records";
 import { Timeline } from "../ui/Timeline";
-import { dueTone } from "./Notices";
 
 export function Overview() {
   const { data: profile } = useProfile();
@@ -134,11 +133,11 @@ function Figure(props: { value: string; label: string; big?: boolean; to?: strin
 }
 
 function Closing({ notice: n }: { notice: NoticeRow }) {
-  const days = daysUntil(n.deadline);
+  const { label, tone } = due(n.deadline, n.deadline_utc);
   return (
     <li>
       <a {...link(`/opportunities?stage=open&sort=deadline&id=${encodeURIComponent(n.id)}`)}>
-        <When date={shortDate(n.deadline)} note={dueLabel(days)} tone={dueTone(days)} />
+        <When date={shortDate(n.deadline)} note={label} tone={tone} />
         <span className="what">
           <span className="title">{tidyTitle(n.title)}</span>
           <small>{tidyName(n.subagency || n.agency)}</small>

@@ -40,6 +40,7 @@ export interface LinkedNotice extends Link {
   type_label: string;
   posted: string;
   deadline: string;
+  deadline_utc: string;
 }
 
 export interface LinkedContract extends Link {

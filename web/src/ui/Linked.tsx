@@ -1,5 +1,5 @@
 import type { Link, LinkedContract, LinkedNotice } from "../lib/api";
-import { calm, daysUntil, dueLabel, endLabel, money, shortDate, tidyName, tidyTitle } from "../lib/format";
+import { calm, daysUntil, due, endLabel, money, shortDate, tidyName, tidyTitle } from "../lib/format";
 import { link } from "../lib/links";
 import { When } from "./Records";
 
@@ -24,23 +24,20 @@ export function LinkedNotices({ notices, holder }: { notices: LinkedNotice[]; ho
       <h2>{certain ? "Notices that name this contract" : "Possible replacement"}</h2>
       {!certain && <p className="quiet">Matched by rules, so read the notice before relying on it.</p>}
       <ul>
-        {notices.map((n) => {
-          const days = n.deadline ? daysUntil(n.deadline) : null;
-          return (
-            <li key={n.id}>
-              <div>
-                <a {...link(`/opportunities?id=${encodeURIComponent(n.id)}`)}>{tidyTitle(n.title)}</a>
-                <p className="quiet">{n.type_label}</p>
-                <p>{n.link === "named" ? "Gives this contract’s number." : shared(n, holder)}</p>
-              </div>
-              {days === null ? (
-                <When date={shortDate(n.posted)} note="Posted" />
-              ) : (
-                <When date={shortDate(n.deadline)} note={dueLabel(days)} />
-              )}
-            </li>
-          );
-        })}
+        {notices.map((n) => (
+          <li key={n.id}>
+            <div>
+              <a {...link(`/opportunities?id=${encodeURIComponent(n.id)}`)}>{tidyTitle(n.title)}</a>
+              <p className="quiet">{n.type_label}</p>
+              <p>{n.link === "named" ? "Gives this contract’s number." : shared(n, holder)}</p>
+            </div>
+            {!n.deadline ? (
+              <When date={shortDate(n.posted)} note="Posted" />
+            ) : (
+              <When date={shortDate(n.deadline)} note={due(n.deadline, n.deadline_utc).label} />
+            )}
+          </li>
+        ))}
       </ul>
     </section>
   );

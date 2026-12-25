@@ -5,6 +5,7 @@ from conftest import later, make_contract, make_notice
 
 from recompete.models import Contract
 from recompete.sources import Source, SourceError
+from recompete.sources.sam import to_utc
 from recompete.store import db
 from recompete.store import queries as q
 
@@ -282,3 +283,18 @@ def test_databases_from_earlier_versions_are_upgraded(path, con):
         )
     db.initialise(path)
     update(path, ChangingSource([make_contract("a")]))
+
+
+def test_deadlines_stored_by_earlier_versions_are_corrected_once(path, load, con):
+    old = {
+        "2027-01-15": "2027-01-15T23:59:59Z",
+        "2027-01-15T16:00:00": "2027-01-15T16:00:00Z",
+        "2027-01-15T16:00:00Z": "2027-01-15T16:00:00Z",
+        "2027-01-15T11:00:00-05:00": "2027-01-15T16:00:00Z",
+        "": "",
+    }
+    load([make_notice(str(i), deadline=d, deadline_utc=old[d]) for i, d in enumerate(old)])
+    db.initialise(path)
+    db.initialise(path)
+    found = dict(con.execute("SELECT deadline, deadline_utc FROM notices").fetchall())
+    assert found == {d: to_utc(d) for d in old}

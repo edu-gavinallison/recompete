@@ -20,11 +20,33 @@ export function span(days: number): string {
   return n < 730 ? count(Math.round(n / 30.4), "month") : count(Math.floor(n / 365), "year");
 }
 
-export function dueLabel(days: number): string {
-  if (days < 0) return "Closed";
-  if (days === 0) return "Due today";
-  if (days === 1) return "Due tomorrow";
-  return `${span(days)} left`;
+export interface Due {
+  label: string;
+  tone: "" | "near" | "soon";
+}
+
+/**
+ * How long is left. `utc` is the moment it closes.
+ *
+ * A date alone doesn't say when, and "Dec 25, 12:00 am" is over before that day starts, so the
+ * last day counts in hours when the agency gave a time.
+ */
+export function due(deadline: string, utc: string, now = new Date()): Due {
+  if (!utc) return { label: "Check the date", tone: "" };
+  const left = new Date(utc).getTime() - now.getTime();
+  if (left <= 0) return { label: "Closed", tone: "" };
+  const exact = /T.*(Z|[+-]\d\d:\d\d)$/.test(deadline);
+  if (exact && left < DAY) {
+    const minutes = Math.ceil(left / 60_000);
+    return { label: `${minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour")} left`, tone: "soon" };
+  }
+  const last = new Date(new Date(utc).getTime() - 1);
+  const day = [last.getFullYear(), last.getMonth() + 1, last.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  const days = daysUntil(exact ? day : deadline, now);
+  const tone = days <= 3 ? "soon" : days <= 10 ? "near" : "";
+  if (days < 0) return { label: "Closing now", tone }; // still the same day further west
+  if (days < 2) return { label: days ? "Due tomorrow" : "Due today", tone };
+  return { label: `${span(days)} left`, tone };
 }
 
 export function endLabel(days: number): string {
@@ -52,13 +74,15 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
 
 export const formatDate = (value: string) => (value ? dateFormat.format(localDate(value)) : "");
 
-/** The deadline exactly as the agency wrote it, including its own time zone. */
+/** The deadline as the agency wrote it, including its own time zone or that it left one out. */
 export function formatDeadline(value: string): string {
-  const time = value.match(/T(\d{2}):(\d{2}).*?(Z|[+-]\d{2}:\d{2})$/);
-  if (!time) return formatDate(value);
+  const time = value.match(/T(\d{2}):(\d{2}).*?(Z|[+-]\d{2}:\d{2})?$/);
+  if (!time) return value && `${formatDate(value)}, no time given`;
   const hour = Number(time[1]);
   const clock = `${hour % 12 || 12}:${time[2]} ${hour < 12 ? "am" : "pm"}`;
-  return `${formatDate(value)}, ${clock} (UTC${time[3] === "Z" ? "" : time[3].replace(":00", "")})`;
+  const zone = time[3] ? `UTC${time[3] === "Z" ? "" : time[3].replace(":00", "")}` : "no time zone given";
+  const midnight = hour === 0 && time[2] === "00" ? ", as that day begins" : "";
+  return `${formatDate(value)}, ${clock} (${zone})${midnight}`;
 }
 
 export function ago(value: string, now = Date.now()): string {

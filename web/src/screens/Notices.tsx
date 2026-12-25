@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { type Facets, get, type Notice, type NoticeRow, type Page } from "../lib/api";
 import {
-  daysUntil, dueLabel, formatDate, formatDeadline, money, shortDate, tidyName, tidyTitle,
+  due, formatDate, formatDeadline, money, shortDate, tidyName, tidyTitle,
 } from "../lib/format";
 import { useIndustries } from "../lib/profile";
 import { SECTORS } from "../lib/sectors";
@@ -13,8 +13,6 @@ import { Fit, WhyItFits } from "../ui/Fit";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
 import { LinkedContracts } from "../ui/Linked";
 import { Show, useShow } from "../ui/Show";
-
-export const dueTone = (days: number) => (days <= 3 ? "soon" : days <= 10 ? "near" : "");
 
 const setAside = (n: NoticeRow | Notice) =>
   n.set_aside
@@ -28,8 +26,8 @@ const setAside = (n: NoticeRow | Notice) =>
 
 const Due = ({ notice: n }: { notice: NoticeRow | Notice }) => {
   if (!n.deadline) return <When date="No date" note={n.kind === "early" ? "Early notice" : ""} />;
-  const days = daysUntil(n.deadline);
-  return <When date={shortDate(n.deadline)} note={dueLabel(days)} tone={days < 0 ? "" : dueTone(days)} />;
+  const { label, tone } = due(n.deadline, n.deadline_utc);
+  return <When date={shortDate(n.deadline)} note={label} tone={tone} />;
 };
 
 const FIT: Column<NoticeRow> = { label: "Fit", width: "104px", cell: (n) => <Fit level={n.level} /> };

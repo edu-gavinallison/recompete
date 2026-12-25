@@ -313,7 +313,7 @@ def get_contract(con: sqlite3.Connection, contract_id: str) -> dict | None:
     contract = {k: row[k] for k in row.keys() if k not in ("rowid", "last_run")}  # noqa: SIM118
     contract["notices"] = _links(
         con,
-        "n.id, n.title, n.kind, n.type_label, n.posted, n.deadline",
+        "n.id, n.title, n.kind, n.type_label, n.posted, n.deadline, n.deadline_utc",
         "notices n ON n.id = links.notice_id AND n.active = 1 AND n.latest = 1",
         "contract_id",
         contract_id,
