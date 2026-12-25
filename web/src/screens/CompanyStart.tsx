@@ -1,10 +1,10 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { type Draft, get, type Model, type Models, type Reading, readDocument, send } from "../lib/api";
+import { get, type Model, type Models, type Reading, readDocument, send } from "../lib/api";
+import { type From, getDrafting, startDrafting, useDrafting } from "../lib/drafting";
 import { number } from "../lib/format";
 import { chosenModel, estimate, whereTextGoes } from "../lib/models";
 
-type From = "website" | "document" | "words";
 const CHOICES: [From, string][] = [
   ["website", "Website"],
   ["document", "Document"],
@@ -13,43 +13,29 @@ const CHOICES: [From, string][] = [
 
 export function CompanyStart(props: {
   replacing: boolean;
-  onDraft: (draft: Draft) => void;
   onManual: () => void;
   onCancel?: () => void;
 }) {
-  const [from, setFrom] = useState<From>("website");
-  const [address, setAddress] = useState("");
+  const [from, setFrom] = useState<From>(getDrafting()?.source.from ?? "website");
+  const [address, setAddress] = useState(getDrafting()?.source.address ?? "");
   const [file, setFile] = useState<File | null>(null);
-  const [words, setWords] = useState("");
+  const [words, setWords] = useState(getDrafting()?.source.words ?? "");
   const [picked, setPicked] = useState(localStorage.getItem("model") ?? "");
   const ai = useQuery({ queryKey: ["ai"], queryFn: () => get<Models>("/api/ai"), staleTime: 0 });
   const models = ai.data?.models ?? [];
   const model = chosenModel(models, picked);
 
-  const read = useMutation({
-    mutationFn: async (): Promise<Reading> => {
-      if (from === "website") return send("POST", "/api/profile/read-website", { address });
-      if (from === "document" && file) return readDocument(file);
-      return { text: words, read: [], title: "" };
-    },
-  });
-  const write = useMutation({
-    mutationFn: (sent: { text: string; model: Model }) =>
-      send<Draft>("POST", "/api/profile/draft", { text: sent.text, model: sent.model.id }),
-    onSuccess: props.onDraft,
-  });
-  const busy = read.isPending || write.isPending;
+  const job = useDrafting();
+  const busy = job?.stage === "reading" || job?.stage === "writing";
   const ready =
     from === "website" ? address.trim().length > 3 : from === "document" ? file !== null : words.trim().length >= 200;
-  const error = read.error ?? write.error;
 
-  // The model is fixed when the button is pressed. The list can change while a website is read,
-  // and the text must only go where the person was told it would.
-  const start = async (model: Model) => {
-    write.reset();
-    const found = await read.mutateAsync().catch(() => null);
-    if (found) write.mutate({ text: found.text, model });
-  };
+  const start = (model: Model) =>
+    startDrafting({ from, address, words }, model, async () => {
+      if (from === "website") return send<Reading>("POST", "/api/profile/read-website", { address });
+      if (from === "document" && file) return readDocument(file);
+      return { text: words, read: [], title: "" };
+    });
 
   return (
     <div className="page start">
@@ -157,11 +143,12 @@ export function CompanyStart(props: {
           <div className="working" role="status">
             <progress aria-label="Working" />
             <p>
-              {read.isPending
+              {job.stage === "reading"
                 ? "Reading"
-                : `Read ${number(read.data?.text.length ?? 0)} characters${
-                    (read.data?.read.length ?? 0) > 1 ? ` from ${read.data?.read.length} pages` : ""
-                  }. ${write.variables?.model.label ?? "The model"} is writing your profile.`}
+                : `Read ${number(job.reading?.text.length ?? 0)} characters${
+                    (job.reading?.read.length ?? 0) > 1 ? ` from ${job.reading?.read.length} pages` : ""
+                  }. ${job.model.label} is writing your profile.`}{" "}
+              You can open other screens meanwhile.
             </p>
           </div>
         ) : (
@@ -176,9 +163,9 @@ export function CompanyStart(props: {
             )}
           </div>
         )}
-        {error && !busy && (
+        {job?.stage === "failed" && (
           <p className="problem" role="alert">
-            {error.message}
+            {job.problem}
           </p>
         )}
       </form>

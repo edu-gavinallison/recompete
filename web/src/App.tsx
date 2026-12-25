@@ -1,5 +1,6 @@
 import { link } from "./lib/links";
 import { useProfile } from "./lib/profile";
+import { useDrafting } from "./lib/drafting";
 import { useUnsaved } from "./lib/unsaved";
 import { useUrl } from "./lib/url";
 import { Contracts } from "./screens/Contracts";
@@ -14,6 +15,8 @@ const PAGES = [
   { path: "/recompetes", label: "Recompetes" },
   { path: "/company", label: "Company" },
 ];
+
+const DRAFTING = { reading: "Drafting", writing: "Drafting", failed: "Draft failed", done: "Draft ready" };
 
 function Welcome() {
   const { data } = useStatus();
@@ -46,6 +49,7 @@ export function App() {
   const { path } = useUrl();
   useRefreshAfterSync();
   const unsaved = useUnsaved();
+  const drafting = useDrafting();
   const status = useStatus();
   const profile = useProfile();
   const active = PAGES.find((p) => p.path === path)?.path ?? "/";
@@ -61,7 +65,9 @@ export function App() {
           {PAGES.map((p) => (
             <a key={p.path} {...link(p.path)} aria-current={active === p.path ? "page" : undefined}>
               {p.label}
-              {p.path === "/company" && unsaved && <small>Not saved</small>}
+              {p.path === "/company" && (drafting || unsaved) && (
+                <small>{drafting ? DRAFTING[drafting.stage] : "Not saved"}</small>
+              )}
             </a>
           ))}
         </nav>
