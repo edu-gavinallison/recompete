@@ -184,3 +184,26 @@ def test_older_data_gets_links(found, con, path):
         con.execute("DELETE FROM links")
     links.fill(path)
     assert con.execute("SELECT count(*) FROM links").fetchone()[0] == 1
+
+
+def test_the_name_of_a_site_is_no_sign_of_the_same_work(found):
+    """The company that runs a site is named in most of its notices, so that proves little."""
+    site = "Iowa Army Ammunition Plant"
+    # Five other offices use these words too, so they look like words for a type of work.
+    elsewhere = [
+        contract(f"o{i}", award_id=f"{200000 + i}22C0001", description="IOWA PLANT UPGRADES")
+        for i in range(5)
+    ]
+    asked = notice(
+        title=f"Fiber Optic Upgrades at {site}",
+        description="Send questions to Otis Elevator Company, which runs the plant.",
+        state="IA",
+    )
+    rails = contract(description=f"C YARD RAILS UPGRADES AT {site.upper()}", state="IA")
+    assert found(asked, rails, *elsewhere) == []
+    fiber = contract(description=f"FIBER OPTIC CABLE AT {site.upper()}", state="IA")
+    more = [
+        contract(f"f{i}", award_id=f"{300000 + i}22C0001", description="FIBER OPTIC CABLE")
+        for i in range(5)
+    ]
+    assert [link["contract_id"] for link in found(asked, fiber, *more)] == ["fake-c1"]

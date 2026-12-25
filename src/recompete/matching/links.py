@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 
-from recompete.matching.places import named_countries, named_states
+from recompete.matching.places import NAMES, named_countries, named_states
 from recompete.store import db
 
 NAMED, LIKELY = "named", "likely"
@@ -53,10 +53,9 @@ COMMON = frozenset(_COMMON.split())
 _SITES = (
     "river lake creek dam lock fort camp joint base afb naval navy army air force station center "
     "va vamc hospital clinic medical national park forest district region area office building "
-    "plant ammunition arsenal depot school upgrade "
-    "bldg north south east west northern southern eastern western new"
+    "plant ammunition arsenal depot school upgrade upgrades "
+    "bldg north south east west northern southern eastern western new county city"
 )
-SITES = frozenset(_SITES.split())
 PART_NUMBER = re.compile(r"\b\d{4}-?\d{2}-?\d{3}-?\d{4}(?!\d)")
 # "PMA-201", "PMS 470" and "Group 7" each name one of several.
 LABEL = re.compile(
@@ -117,6 +116,9 @@ def stems(text: str) -> dict[str, str]:
         stem = re.sub(r"(?<=[a-z]{3})(?:ing|ed|es|s)$", "", stem)
         found.setdefault(stem, word)
     return found
+
+
+SITES = frozenset(stems(f"{_SITES} {' '.join(NAMES)} washington columbia"))
 
 
 def is_repeatable(psc: str) -> bool:
