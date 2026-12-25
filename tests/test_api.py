@@ -166,3 +166,19 @@ def test_a_save_never_undoes_one_made_in_another_window(client):
         assert answer.status_code == 409
         assert "another window" in answer.json()["detail"]
     assert client.get("/api/profile").json()["keywords"] == ["roof repair"]
+
+
+def test_files_over_the_limit_are_refused(client, monkeypatch):
+    from recompete.ai import reading
+
+    monkeypatch.setattr(reading, "MAX_BYTES", 1000)
+    monkeypatch.setattr(reading, "read_document", lambda *_: pytest.fail("it was read"))
+    answer = client.post("/api/profile/read-document?name=a.txt", content=b"x" * 1001)
+    assert (answer.status_code, answer.json()["detail"]) == (413, "Use a file under 15 MB.")
+
+
+@pytest.mark.parametrize("address", ["http://[", "http://a b:c", "ftp://example.com", "http://"])
+def test_broken_addresses_are_explained(client, address):
+    answer = client.post("/api/profile/read-website", json={"address": address})
+    assert answer.status_code == 422
+    assert "Enter a web address" in answer.json()["detail"]

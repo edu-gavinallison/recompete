@@ -28,7 +28,12 @@ def public_dns(monkeypatch):
 
 def site(pages):
     def answer(request):
-        page = pages.get(str(request.url))
+        # The request goes to the address that was checked, and still names the site.
+        assert request.url.host == "93.184.216.34"
+        name = request.headers["host"]
+        assert request.extensions["sni_hostname"] == name
+        path = request.url.path if request.url.path != "/" else ""
+        page = pages.get(f"{request.url.scheme}://{name}{path}")
         if page is None:
             return httpx.Response(404)
         if page.startswith("->"):
@@ -65,6 +70,10 @@ def test_reads_the_useful_pages_of_a_site(public_dns):
         ("https://harbor.example", {"https://harbor.example": "->http://internal.example/"}),
         ("file:///etc/passwd", {}),
         ("https://harbor.example", {"https://harbor.example": "<p>Loading</p>"}),
+        ("https://harbor.example", {"https://harbor.example": "->http://[broken"}),
+        ("http://[", {}),
+        ("https://exa mple.com:port", {}),
+        ("", {}),
         ("https://harbor.example", {}),
     ],
 )
@@ -83,6 +92,82 @@ def test_reads_word_and_text_files():
         )
     assert "Roof repair for schools" in reading.read_document("a.docx", file.getvalue()).text
     assert reading.read_document("a.txt", b"Roof repair " * 40).read == ["a.txt"]
+
+
+def test_a_site_cannot_move_to_this_computer_after_the_check(monkeypatch):
+    """Looking the name up again for the connection could give a different answer."""
+    answers = iter(["93.184.216.34", "127.0.0.1", "127.0.0.1"])
+    monkeypatch.setattr(
+        reading.socket, "getaddrinfo", lambda *_, **__: [(2, 1, 6, "", (next(answers), 80))]
+    )
+    reached = []
+
+    def answer(request):
+        reached.append(request.url.host)
+        return httpx.Response(200, html="<p>" + "We mow lawns. " * 30 + "</p>")
+
+    reading.read_website("http://harbor.example", httpx.MockTransport(answer))
+    assert reached == ["93.184.216.34"]
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1"],
+)
+def test_nothing_is_sent_to_a_private_address(monkeypatch, address):
+    monkeypatch.setattr(
+        reading.socket, "getaddrinfo", lambda *_, **__: [(2, 1, 6, "", (address, 80))]
+    )
+    unreachable = httpx.MockTransport(lambda _: pytest.fail("a request was sent"))
+    with pytest.raises(ReadError, match="private network"):
+        reading.read_website("http://harbor.example", unreachable)
+
+
+def test_tries_every_address_of_a_site(monkeypatch):
+    addresses = ["2606:2800:220:1::1", "93.184.216.34"]
+    monkeypatch.setattr(
+        reading.socket, "getaddrinfo", lambda *_, **__: [(2, 1, 6, "", (a, 80)) for a in addresses]
+    )
+
+    def answer(request):
+        if ":" in request.url.host:
+            raise httpx.ConnectError("no IPv6 here")
+        return httpx.Response(200, html="<meta name><p>" + "We mow lawns. " * 30 + "</p>")
+
+    assert reading.read_website("http://harbor.example", httpx.MockTransport(answer)).text
+
+
+def pdf(password: str) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.encrypt(password, "owner", algorithm="AES-256")
+    file = io.BytesIO()
+    writer.write(file)
+    return file.getvalue()
+
+
+def test_locked_files_are_explained():
+    with pytest.raises(ReadError, match="password"):
+        reading.read_document("a.pdf", pdf("secret"))
+    # Protected against changes only, which anyone can open. This one is just empty.
+    with pytest.raises(ReadError, match="almost no text"):
+        reading.read_document("a.pdf", pdf(""))
+
+
+@pytest.mark.parametrize("method, encrypted", [(99, False), (0, True)])
+def test_word_files_python_cannot_open_are_explained(method, encrypted):
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w") as archive:
+        archive.writestr("word/document.xml", "<x/>")
+    body = bytearray(file.getvalue())
+    for header, flags, how in ((b"PK\x03\x04", 6, 8), (b"PK\x01\x02", 8, 10)):
+        at = body.index(header)
+        body[at + flags] |= encrypted
+        body[at + how] = method
+    with pytest.raises(ReadError, match="Word document"):
+        reading.read_document("a.docx", bytes(body))
 
 
 @pytest.mark.parametrize("name", ["a.pdf", "a.docx", "a.exe", "a.txt"])

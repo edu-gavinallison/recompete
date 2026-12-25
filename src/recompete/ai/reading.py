@@ -7,6 +7,7 @@ import ipaddress
 import re
 import socket
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urldefrag, urljoin, urlsplit
@@ -61,7 +62,7 @@ class _Page(HTMLParser):
             self._in_title = True
         elif tag == "a" and values.get("href"):
             self.links.append(values["href"])
-        elif tag == "meta" and values.get("name", "").lower() == "description":
+        elif tag == "meta" and (values.get("name") or "").lower() == "description":
             self.parts.append((values.get("content") or "") + "\n")
         if tag in self.BLOCK:
             self.parts.append("\n")
@@ -85,26 +86,72 @@ def _lines(text: str) -> list[str]:
     return [line for raw in text.splitlines() if (line := " ".join(raw.split()))]
 
 
-def _public(url: str) -> str:
-    """Refuse addresses on this computer or network, so a page can't redirect us there."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ReadError("Enter a web address such as example.com.")
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_global
+
+
+def _public_addresses(url: httpx.URL) -> list[str]:
+    """Where a site is. Refuses this computer and its network, so a page can't send us there."""
     try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-        found = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
-    except (OSError, ValueError, UnicodeError):
-        raise ReadError(f"Couldn't find {parts.hostname}. Check the address.") from None
-    if any(not ipaddress.ip_address(info[4][0]).is_global for info in found):
+        port = url.port or (443 if url.scheme == "https" else 80)
+        found = socket.getaddrinfo(url.host, port, type=socket.SOCK_STREAM)
+    except (OSError, ValueError):
+        raise ReadError(f"Couldn't find {url.host}. Check the address.") from None
+    addresses = list(dict.fromkeys(str(info[4][0]) for info in found))
+    if not all(map(_is_public, addresses)):
         raise ReadError("That address is on a private network, so it wasn't opened.")
-    return url
+    return addresses
+
+
+class _PublicOnly(httpx.BaseTransport):
+    """Connects to the exact address that was checked.
+
+    Looking the name up a second time could give a different answer: a site can be public when it
+    is checked and point at this computer a moment later.
+    """
+
+    def __init__(self, inner: httpx.BaseTransport | None = None):
+        self.inner = inner or httpx.HTTPTransport()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        name = request.url.raw_host.decode("ascii")
+        problem: httpx.TransportError = httpx.ConnectError("No address")
+        for address in _public_addresses(request.url):
+            direct = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,  # still names the site
+                extensions={**request.extensions, "sni_hostname": name},
+            )
+            try:
+                return self.inner.handle_request(direct)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as err:
+                problem = err
+        raise problem
+
+    def close(self) -> None:
+        self.inner.close()
+
+
+def _web_address(url: str) -> httpx.URL:
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, ValueError):
+        parsed = httpx.URL("")
+    if parsed.scheme not in ("http", "https") or not parsed.host or b"%" in parsed.raw_host:
+        raise ReadError("Enter a web address such as example.com.")
+    return parsed
 
 
 def _fetch(client: httpx.Client, url: str) -> tuple[str, str, bytes]:
     for _ in range(6):
-        with client.stream("GET", _public(url)) as response:
+        with client.stream("GET", _web_address(url)) as response:
             if response.is_redirect:
-                url = urljoin(url, response.headers.get("location", ""))
+                try:
+                    url = urljoin(url, response.headers.get("location", ""))
+                except ValueError:
+                    raise ReadError("That website redirects to a broken address.") from None
                 continue
             if response.status_code in (401, 403, 429):
                 raise ReadError(
@@ -129,7 +176,7 @@ def read_website(address: str, transport: httpx.BaseTransport | None = None) -> 
     if "://" not in address:
         address = f"https://{address}"
     with httpx.Client(
-        timeout=20, headers={"User-Agent": USER_AGENT}, transport=transport
+        timeout=20, headers={"User-Agent": USER_AGENT}, transport=_PublicOnly(transport)
     ) as client:
         try:
             home, kind, body = _fetch(client, address)
@@ -176,13 +223,14 @@ def _parse(body: bytes) -> _Page:
 
 def _pdf(body: bytes) -> str:
     from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
 
     try:
         pages = PdfReader(io.BytesIO(body)).pages
         text = "\n".join(p.extract_text() for p in pages[:MAX_PDF_PAGES])
-    except (PyPdfError, ValueError, KeyError, OSError, RecursionError):
-        raise ReadError("That PDF couldn't be read. It may be damaged or locked.") from None
+    except Exception:  # odd files fail inside the parser in too many ways to list
+        raise ReadError(
+            "That PDF couldn't be read. It may be damaged, or need a password."
+        ) from None
     return "\n".join(_lines(text))
 
 
@@ -193,8 +241,18 @@ def _docx(body: bytes) -> str:
             if archive.getinfo("word/document.xml").file_size > 50_000_000:
                 raise ReadError("That document is too large to read.")
             root = ElementTree.fromstring(archive.read("word/document.xml"))
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError):
-        raise ReadError("That Word document couldn't be read. It may be damaged.") from None
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        KeyError,
+        ElementTree.ParseError,
+        RuntimeError,  # needs a password
+        NotImplementedError,  # packed in a way Python can't open
+        EOFError,
+    ):
+        raise ReadError(
+            "That Word document couldn't be read. It may be damaged, or need a password."
+        ) from None
     paragraphs = ("".join(t.text or "" for t in p.iter(f"{w}t")) for p in root.iter(f"{w}p"))
     return "\n".join(_lines("\n".join(paragraphs)))
 
