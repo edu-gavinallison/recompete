@@ -52,3 +52,31 @@ test("Update data updates every source, and the lists load again after it", asyn
   await act(() => client.invalidateQueries({ queryKey: ["status"] }));
   await waitFor(() => expect(count("/api/notices")).toBe(2));
 });
+
+const profile = { name: "Harbor", summary: "", keywords: ["roof"], naics: [], statuses: [], states: [], exclude: [],
+  min_value: null, max_value: null, updated: "v1" };
+
+test("the first screen lists what closes next", async () => {
+  const closing = { id: "n1", title: "Roof repair", deadline: "", deadline_utc: "", agency: "Agency", level: 3 };
+  server({
+    "GET /api/status": () => status,
+    "GET /api/profile": () => profile,
+    "GET /api/industries": () => ({}),
+    "GET /api/overview": () => ({
+      open: 1, open_strong: 1, open_new: 0, due_soon: 1, early: 0, recompetes: { count: 0, amount: 0 },
+      closing: [closing], best: [], months: [], agencies: [],
+    }),
+  });
+  show(<App />);
+  expect(await screen.findByRole("link", { name: /Roof repair/i })).toBeTruthy();
+});
+
+test("a screen that didn't load gives the reason", async () => {
+  server({
+    "GET /api/status": () => status,
+    "GET /api/profile": () => profile,
+    "GET /api/overview": () => Response.json({ detail: "The disk is full." }, { status: 500 }),
+  });
+  show(<App />);
+  expect(await screen.findByText("The disk is full.")).toBeTruthy();
+});

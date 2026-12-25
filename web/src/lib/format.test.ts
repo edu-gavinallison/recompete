@@ -27,6 +27,8 @@ test("the last day before a deadline counts in hours", () => {
   expect(label("2026-12-25T00:00:00")).toEqual({ label: "7 hours left", tone: "soon" }); // tonight, not tomorrow
   expect(label("2026-12-24T17:20:00").label).toBe("20 minutes left");
   expect(label("2026-12-24T16:59:00")).toEqual({ label: "Closed", tone: "" });
+  expect(label("2026-12-27T12:00:00").tone).toBe("soon");
+  expect(label("2026-12-28T12:00:00").tone).toBe("near");
   expect(label("2026-12-25T18:00:00").label).toBe("Due tomorrow");
   expect(label("2026-12-26T00:00:00").label).toBe("Due tomorrow");
   expect(label("2027-01-02T12:00:00")).toEqual({ label: "9 days left", tone: "near" });

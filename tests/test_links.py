@@ -222,7 +222,8 @@ def test_a_contract_named_in_a_notice_is_linked_whatever_the_work(found):
 
 
 def test_a_standing_invitation_is_not_a_replacement(found):
-    assert found(notice(title=f"Broad Agency Announcement: {TITLE}"), contract()) == []
+    text = "Otis Elevator Company holds one of these."  # so a rough match would be enough
+    assert found(notice(title=f"BAA, {TITLE}", description=text), contract()) == []
 
 
 def test_half_alike_is_enough_only_when_the_holder_is_named(found):
@@ -234,7 +235,7 @@ def test_half_alike_is_enough_only_when_the_holder_is_named(found):
 
 
 def test_a_notice_for_one_numbered_part_needs_that_part(found):
-    part = notice(title=f"{TITLE}, NSN 6110-01-660-8072")
+    part = notice(title=f"{TITLE}, 6110-01-660-8072")
     assert found(part, contract()) == []
-    same = contract(description="ELEVATOR MAINTENANCE HINES LAUNDRY ANNEX NSN 6110016608072")
+    same = contract(description="ELEVATOR MAINTENANCE HINES LAUNDRY ANNEX 6110016608072")
     assert len(found(part, same)) == 1

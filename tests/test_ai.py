@@ -536,7 +536,14 @@ def test_reads_only_the_site_that_was_asked_for(public_dns):
         "https://other.example/about": "<p>Someone else entirely</p>",
         "https://other.example/services": "<p>Someone else's work</p>",
     }
-    found = reading.read_website("harbor.example", site(pages))
+    asked = []
+
+    def answer(request):
+        asked.append(str(request.url.path))
+        return site(pages).handler(request)
+
+    found = reading.read_website("harbor.example", httpx.MockTransport(answer))
+    assert "/services" not in asked
     assert found.read == ["https://harbor.example"]
     assert "Someone else" not in found.text
 

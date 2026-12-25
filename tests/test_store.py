@@ -250,13 +250,27 @@ def test_everything_is_fetched_when_asked_or_when_coverage_changed(path):
     assert asked.since is None
 
 
-def test_everything_is_fetched_again_after_a_month(path, con):
+@pytest.mark.parametrize("days_ago, everything", [(20, False), (40, True)])
+def test_everything_is_fetched_again_after_a_month(path, con, days_ago, everything):
     update(path, ChangingSource([make_contract("a")]))
     with con:
-        con.execute("UPDATE sync_runs SET started = '2020-01-01T00:00:00Z'")
+        con.execute("UPDATE sync_runs SET started = ?", (later(-days_ago),))
     source = ChangingSource([make_contract("a")])
     update(path, source)
-    assert source.since is None
+    assert (source.since is None) is everything
+
+
+def test_a_failure_at_the_end_undoes_what_it_was_doing(load, con, monkeypatch):
+    load([make_notice()])
+
+    def fail(con):
+        con.execute("DELETE FROM notices")
+        raise RuntimeError
+
+    monkeypatch.setattr(db, "mark_latest", fail)
+    with pytest.raises(RuntimeError):
+        load([make_notice()])
+    assert notices(con) == ["fake-n1"]
 
 
 def test_a_full_download_drops_contracts_no_longer_listed(path, con):
@@ -332,11 +346,12 @@ def test_pages_continue_where_the_last_one_ended(load, con):
 
 
 def test_the_home_screen_counts_a_week_ahead(load, con):
-    load([make_notice(str(days), deadline_utc=later(days)) for days in (2, 6, 8, 60)])
+    posted = {2: later(-20), 6: later(-2), 8: later(-3), 60: later(-1)}
+    load([make_notice(str(d), deadline_utc=later(d), posted=posted[d][:10]) for d in posted])
     with con:
         con.execute("INSERT INTO matches SELECT id, 3, 1, '{}' FROM notices")
     home = q.overview(con, 2)
-    assert (home["open"], home["due_soon"]) == (4, 2)
+    assert (home["open"], home["due_soon"], home["open_new"]) == (4, 2, 3)
 
 
 def test_filter_menus_count_what_the_list_shows(load, con):
