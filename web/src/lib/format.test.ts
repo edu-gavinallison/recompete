@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
   calm,
-  daysUntil, due, endLabel, formatDeadline, monthEnd, parseMoney, tidyName, tidyTitle, underLarger,
+  daysUntil, due, endLabel, formatDeadline, monthEnd, parseMoney, renewalSignal, tidyName, tidyTitle, underLarger,
 } from "./format";
 
 const today = new Date(2026, 11, 24, 23, 30);
@@ -97,4 +97,15 @@ test("contract sizes are read the way people write them", () => {
   expect(parseMoney("$1 million")).toBe(1_000_000);
   expect(parseMoney("  ")).toBeNull();
   for (const unclear of ["-500", "lots", "1.2.3", "5 apples"]) expect(parseMoney(unclear)).toBeUndefined();
+});
+
+test("late Defense data is never read as a contract that wasn't extended", () => {
+  const defense = "Department of Defense";
+  const other = "Department of the Interior";
+  expect(renewalSignal("2020-06-30", "2020-05-01", other)).toMatch(/^No edits since it ended/);
+  expect(renewalSignal("2020-06-30", "2020-05-01", defense)).toMatch(/90 days late, so an extension may not show/);
+  for (const agency of [defense, other])
+    expect(renewalSignal("2020-06-30", "2020-07-02", agency)).toMatch(/may have been extended/);
+  expect(renewalSignal("2999-06-30", "2020-05-01", other)).toBeNull();
+  expect(renewalSignal("2999-06-30", "2020-05-01", defense)).toMatch(/90 days late/);
 });

@@ -83,8 +83,11 @@ The contracts include construction and building repair, about one in eight. A
 contract's value is what the agency has committed so far, which can be less than
 its full worth.
 
-End dates are current ones. Option years that haven't been used yet can push
-them back, so check a contract's record before planning around its date.
+End dates are the latest published ones. Option years that haven't been used yet
+can push them back. The Department of Defense, with about four in ten of these
+contracts, publishes changes 90 days late, so one of its contracts may already be
+extended. The app says so on each. Check a contract's record before planning
+around its date.
 
 ## Your company
 

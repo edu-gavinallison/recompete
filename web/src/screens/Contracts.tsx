@@ -232,7 +232,7 @@ function Detail({ id }: { id: string }) {
   });
   if (error) return <LoadProblem what="This contract" error={error} onRetry={() => refetch()} />;
   if (!c) return <div className="message">Loading</div>;
-  const signal = renewalSignal(c.end_date, c.last_modified);
+  const signal = renewalSignal(c.end_date, c.last_modified, c.agency);
   const larger = underLarger(c.award_type);
   const paidByOther = c.funding_agency && c.funding_agency !== c.agency;
   const both = (one: string, two: string) => [one, two !== one && two].filter(Boolean).join(", ");
