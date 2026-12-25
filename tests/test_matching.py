@@ -263,3 +263,27 @@ def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
 )
 def test_other_names_for_the_same_work(term, expected):
     assert synonyms.others(term) == expected
+
+
+def test_awards_and_closed_notices_are_matched_too(con, load):
+    load(
+        [
+            make_notice("open", title="Help desk"),
+            make_notice("won", title="Help desk", kind="award"),
+            make_notice("closed", title="Help desk", deadline=later(-1), deadline_utc=later(-1)),
+            make_notice("unrelated", title="Pump", kind="award"),
+        ]
+    )
+    with con:
+        save(con, Profile(**IT))
+    rules.refresh(con)
+
+    def fits(stage):
+        page = queries.list_notices(con, queries.NoticeFilter(stage=stage, fit=2), "fit")
+        return {i["id"] for i in page["items"]}
+
+    assert fits("award") == {"fake-won"}
+    assert fits("live") == {"fake-open"}
+    assert fits("all") == {"fake-open", "fake-won", "fake-closed"}
+    # The form counts what can still be answered.
+    assert rules.preview(con, Profile(**IT))["notices"]["good"] == 1
