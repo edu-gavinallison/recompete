@@ -337,7 +337,7 @@ def test_the_home_screen_counts_a_week_ahead(load, con):
     assert (home["open"], home["due_soon"]) == (4, 2)
 
 
-def test_filter_menus_offer_what_a_choice_would_find(load, con):
+def test_filter_menus_cover_every_stage(load, con):
     load(
         [
             make_notice("a", state="GA", country="USA", set_aside_code="SBA", set_aside="Small"),
