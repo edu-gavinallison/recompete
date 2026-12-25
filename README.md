@@ -203,6 +203,21 @@ SAM.gov removes it, until you delete the file.
 | `src/recompete/api` | The local web server |
 | `web` | The screens, in React. [Design notes](web/DESIGN.md) |
 
+## How it was built
+
+Recompete is a rebuild of Bid Scanner, a proof of concept I made in 2026 for my
+internship capstone. It searched federal and state sites for open bids and
+expiring contracts, scored them with keyword rules for one kind of company, and
+wrote the results to an Excel file.
+
+Recompete keeps the idea and the simple rules, and changes the rest. It works
+for any company, keeps the data in a searchable app on your own computer, and
+links expiring contracts to the notices that may replace them.
+
+I decided what it should do, tested it, and chose what to fix after two rounds
+of AI review. Claude, Anthropic's AI model, wrote the code from scratch in one
+day in December 2026.
+
 ## Work on it
 
 Problems and pull requests are welcome. To run what GitHub checks on every push:
