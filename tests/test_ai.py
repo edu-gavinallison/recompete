@@ -407,9 +407,46 @@ def test_the_usable_part_of_an_odd_answer_is_used(monkeypatch):
         certifications=[{"status": None}, "small", {"status": "wosb"}],
         states=["FL", "Narnia", 3],
     )
-    profile = drafting.draft(LOCAL, TEXT)["profile"]
+    profile = drafting.draft(LOCAL, f"{TEXT} We serve Florida.")["profile"]
     assert (profile["name"], profile["summary"], profile["naics"]) == ("", "", [])
     assert (profile["keywords"], profile["states"]) == (["help desk"], ["FL"])
+
+
+@pytest.mark.parametrize(
+    "text, states",
+    [
+        ("Incorporated in Georgia, with headquarters in Charlotte, North Carolina.", []),
+        ("Based in Denver, Colorado, we serve Wyoming and UT.", ["UT", "WY"]),
+        ("We work in Colorado and Wyoming, and are based in Utah.", ["CO", "WY"]),
+        ("Serving clients from our office in Texas.", []),
+        ("A Georgia corporation serving Florida.", ["FL"]),
+        ("We clean schools in Ohio.", ["OH"]),
+        ("We are in Ohio.", []),
+        ("We do not work in Alaska.", []),
+        ("Our clients love us.\nAtlanta, Georgia", []),
+        ("We serve you well at 12 Main Street, Atlanta, Georgia 30301", []),
+        (
+            "Areas we serve\nColorado\nWyoming, Montana\nContact\nAtlanta, Georgia",
+            ["CO", "MT", "WY"],
+        ),
+        ("We provide roofing in Seattle, Washington.", ["WA"]),
+        ("We provide roofing in Washington, D.C.", []),
+        ("WE WORK IN HOUSE OR ONLINE", []),
+        ("We serve West Virginia.", ["WV"]),
+    ],
+)
+def test_which_words_say_where_a_company_works(text, states):
+    assert sorted(drafting.states_worked_in(text)) == states
+
+
+def test_an_office_address_never_chooses_a_state(monkeypatch):
+    """Choosing a state hides the work in all others."""
+    text = f"{TEXT} Our office is in Atlanta, Georgia. We serve agencies across Florida."
+    answer_with(monkeypatch, states=["GA", "FL", "FL"])
+    found = drafting.draft(LOCAL, text)
+    assert found["profile"]["states"] == ["FL"]
+    assert found["states"] == [{"state": "FL", "quote": "We serve agencies across Florida."}]
+    assert found["unproven_states"] == ["GA"]
 
 
 def test_text_for_this_computer_never_goes_through_a_proxy(monkeypatch):

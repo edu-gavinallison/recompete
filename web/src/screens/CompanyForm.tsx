@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { type Draft, type Levels, type Preview, type Profile, type SavedProfile, send } from "../lib/api";
 import { number, parseMoney } from "../lib/format";
 import { link } from "../lib/links";
-import { EMPTY, STATES, STATUSES, sameProfile, statusLabel, useIndustries, withSettings } from "../lib/profile";
+import { EMPTY, STATES, STATUSES, sameProfile, stateName, statusLabel, useIndustries, withSettings } from "../lib/profile";
 import { getUnsaved, setUnsaved } from "../lib/unsaved";
 import { PickMany } from "../ui/Filters";
 
@@ -497,6 +497,9 @@ function Evidence({ draft }: { draft: Draft }) {
           ` Dropped because nothing in the source backed them up: ${draft.unproven.join(", ")}. Add their phrases below if they’re right.`}
         {draft.unproven_certifications.length > 0 &&
           ` Not ticked, because the source doesn’t say so: ${draft.unproven_certifications.map(statusLabel).join(", ")}.`}
+        {draft.unproven_states.length > 0 &&
+          ` Not chosen, because the source doesn’t say you work there: ${draft.unproven_states.map(stateName).join(", ")}.`}
+        {draft.states.length > 0 && " Choosing states hides work in other places."}
         {draft.clipped && " The source was long, so only the first part was read."}
       </p>
       <ul>
@@ -510,6 +513,12 @@ function Evidence({ draft }: { draft: Draft }) {
           <li key={c.status}>
             <strong>{statusLabel(c.status)}</strong>
             <q>{c.quote}</q>
+          </li>
+        ))}
+        {draft.states.map((s) => (
+          <li key={s.state}>
+            <strong>{stateName(s.state)}</strong>
+            <q>{s.quote}</q>
           </li>
         ))}
       </ul>

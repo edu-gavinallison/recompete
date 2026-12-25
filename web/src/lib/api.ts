@@ -199,6 +199,9 @@ export interface Draft {
   profile: Profile;
   services: { name: string; quote: string; keywords: string[] }[];
   certifications: { status: string; quote: string }[];
+  /** Where the text says the company works. An address alone doesn't count. */
+  states: { state: string; quote: string }[];
+  unproven_states: string[];
   unproven: string[];
   unproven_certifications: string[];
   clipped: boolean;

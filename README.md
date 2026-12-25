@@ -166,7 +166,8 @@ else works without it.
 
 Recompete never stores your key, and the model gets no tools. A service is
 dropped unless a sentence from your text backs it up, and a certification is
-ticked only if a sentence says the company holds it. AI still makes mistakes, small local models
+ticked only if a sentence says the company holds it. A state is chosen only if the
+text says the company works there, since that hides work elsewhere. AI still makes mistakes, small local models
 most of all, so check the draft before you save it.
 
 ## Privacy
