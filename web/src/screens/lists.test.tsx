@@ -1,0 +1,84 @@
+// @vitest-environment jsdom
+import { QueryClient } from "@tanstack/react-query";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import type { ContractRow, NoticeRow } from "../lib/api";
+import { EMPTY } from "../lib/profile";
+import { type Sent, server, show } from "../test/render";
+import { Contracts } from "./Contracts";
+import { Notices } from "./Notices";
+
+const HOUR = 3_600_000;
+const inHours = (n: number) => new Date(Date.now() + n * HOUR).toISOString().replace(/\.\d+Z$/, "Z");
+const notice = (id: string, hours: number): NoticeRow => ({
+  id, title: `Notice ${id}`, kind: "open", type_label: "Solicitation", url: "", posted: "2026-12-01 09:00:00",
+  deadline: inHours(hours), deadline_utc: inHours(hours), solicitation: "", agency: "Agency", subagency: "",
+  set_aside: "", naics: "", state: "", city: "", excerpt: "", level: 3,
+  reasons: { title: ["help desk"], text: [], industry: "" },
+} as unknown as NoticeRow);
+const contract = (id: string, award_type: string): ContractRow => ({
+  id, excerpt: `Contract ${id}`, incumbent: "Acme", agency: "Agency", subagency: "", amount: 1000, state: "OH",
+  award_type, end_date: "2030-03-31", psc_label: "", level: null, reasons: null, replacement_out: 0,
+} as unknown as ContractRow);
+
+let profile: unknown;
+let sent: Sent[];
+beforeEach(() => {
+  profile = { ...EMPTY, keywords: ["help desk"], updated: "v1" };
+  const page = (items: unknown[]) => ({ total: items.length, page: 1, page_size: 50, everything: null, items });
+  sent = server({
+    "GET /api/profile": () => profile,
+    "GET /api/notices": () => page([notice("near", 5.5), notice("next", 6 * 24), notice("far", 40 * 24)]),
+    "GET /api/contracts": () => page([contract("order", "DELIVERY ORDER"), contract("own", "DEFINITIVE CONTRACT")]),
+    "GET /api/contracts/timeline": () => [
+      { month: "2030-02", count: 2, amount: 10 },
+      { month: "2030-03", count: 1, amount: 5 },
+    ],
+  });
+});
+const last = (path: string) => Object.fromEntries(sent.filter((r) => r.path === path).at(-1)?.params ?? []);
+
+test("the list asks for what fits, and for everything when told to", async () => {
+  // The app knows the company before it shows a list.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  client.setQueryData(["profile"], profile);
+  show(<Notices />, client);
+  await waitFor(() => expect(last("/api/notices")).toEqual({ fit: "2", sort: "fit" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Include possible" }));
+  await waitFor(() => expect(last("/api/notices").fit).toBe("1"));
+  await userEvent.click(screen.getByRole("button", { name: "Everything" }));
+  await waitFor(() => expect(last("/api/notices")).toEqual({ sort: "deadline" }));
+});
+
+test("without a company there is nothing to fit", async () => {
+  profile = null;
+  show(<Notices />);
+  await waitFor(() => expect(last("/api/notices")).toEqual({ sort: "deadline" }));
+});
+
+test("only close deadlines are colored", async () => {
+  show(<Notices />);
+  const tone = (label: string) => screen.getAllByText(label)[0].closest(".when")?.className.trim();
+  await screen.findAllByText(/hours left/);
+  expect(tone("5 hours left")).toBe("when soon");
+  expect(tone("6 days left")).toBe("when near");
+  expect(tone("40 days left")).toBe("when");
+});
+
+test("pressing a month lists the contracts that end in it", async () => {
+  show(<Contracts />);
+  await userEvent.click(await screen.findByRole("button", { name: /^February 2030/ }));
+  await waitFor(() => expect(last("/api/contracts")).toMatchObject({ ends_from: "2030-02-01", ends_to: "2030-02-28" }));
+  await userEvent.click(screen.getByRole("button", { name: "Show all months" }));
+  expect(screen.queryByRole("button", { name: "Show all months" })).toBeNull();
+  expect(location.search).toBe("");
+});
+
+test("an order is told apart from a contract of its own", async () => {
+  show(<Contracts />);
+  await screen.findAllByText("Contract order");
+  const labels = new Set(screen.getAllByText("Order under a larger contract").map((l) => l.closest("a, tr, li, button")?.textContent));
+  expect(labels.size).toBeGreaterThan(0);
+  for (const row of labels) expect(row).not.toContain("Contract own");
+});

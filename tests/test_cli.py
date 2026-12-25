@@ -8,6 +8,8 @@ from recompete.sources import SOURCES
 
 @pytest.fixture
 def opened(monkeypatch):
+    """The pages opened in a browser. The app itself must not start."""
+    monkeypatch.setattr("uvicorn.Server.run", lambda *_, **__: pytest.fail("the app started"))
     pages = []
     monkeypatch.setattr(cli.webbrowser, "open", pages.append)
     return pages
@@ -28,7 +30,7 @@ def test_a_port_in_use_is_explained_before_anything_starts(tmp_path, capsys, ope
     assert not opened
 
 
-def test_an_impossible_port_is_explained(tmp_path, capsys):
+def test_an_impossible_port_is_explained(tmp_path, capsys, opened):
     assert cli.main(["--port", "99999", "--db", str(tmp_path / "a.db")]) == 1
     assert "Port 99999 can't be used" in capsys.readouterr().err
 
