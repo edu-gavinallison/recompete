@@ -19,7 +19,7 @@ beforeEach(() => {
   const levels = { strong: 1, good: 2, possible: 3 };
   sent = server({
     "GET /api/profile": () => stored,
-    "GET /api/industries": () => ({}),
+    "GET /api/industries": () => ({ "238160": "Roofing Contractors" }),
     "POST /api/profile/preview": () => ({ notices: levels, contracts: levels, keywords: {}, suggested_naics: [] }),
     "PUT /api/profile": ({ body: { updated, ...profile } }) =>
       updated === stored.updated
@@ -99,4 +99,37 @@ test("closing the tab warns only while there are unsaved edits", async () => {
   await userEvent.click(save());
   await screen.findByText(/^Saved\./);
   expect(leaving()).toBe(false);
+});
+
+test("changing the form drops the count for the version before", async () => {
+  await open();
+  const counts = () => sent.filter((r) => r.path === "/api/profile/preview");
+  await waitFor(() => expect(counts().length).toBeGreaterThan(0));
+  server({ "POST /api/profile/preview": () => new Promise(() => {}) }).push = (...asked) => sent.push(...asked);
+  const before = counts().length;
+  await userEvent.type(await name(), " Tech");
+  await waitFor(() => expect(counts().length).toBe(before + 1));
+  const waiting = counts().at(-1)!;
+  expect(waiting.signal?.aborted).toBe(false);
+  await userEvent.type(await name(), " Two");
+  await waitFor(() => expect(waiting.signal?.aborted).toBe(true));
+});
+
+test("an industry found by name is added", async () => {
+  await open();
+  await userEvent.type(screen.getByLabelText("Find an industry by name or code"), "roof");
+  await userEvent.click(await screen.findByRole("button", { name: /Roofing Contractors/ }));
+  await userEvent.click(save());
+  await waitFor(() => expect(stored.naics).toEqual(["238160"]));
+});
+
+test("a large business can't be ticked together with a small one", async () => {
+  store({ statuses: ["small", "8a"] });
+  await open();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Not a small business" }));
+  await userEvent.click(save());
+  await waitFor(() => expect(stored.statuses).toEqual(["large"]));
+  await userEvent.click(screen.getByRole("checkbox", { name: /HUBZone/ }));
+  await userEvent.click(save());
+  await waitFor(() => expect(stored.statuses).toEqual(["hubzone"]));
 });

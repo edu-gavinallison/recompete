@@ -71,3 +71,14 @@ def test_mixed_encodings_survive(tmp_path):
 def test_changed_layout_is_reported(tmp_path):
     with pytest.raises(SourceError, match="changed its file layout"):
         list(read_csv(write(tmp_path / "a.csv", [{"Something": "else"}])))
+
+
+def test_market_research_is_early_and_contacts_are_kept():
+    contact = {
+        "PrimaryContactFullname": "Pat Example",
+        "PrimaryContactEmail": "pat@example.gov",
+        "PrimaryContactPhone": "555-0100",
+    }
+    n = parse_row(ROW | contact | {"Type": "Sources Sought"})
+    assert n.kind == "early"
+    assert [n.contact_name, n.contact_email, n.contact_phone] == list(contact.values())

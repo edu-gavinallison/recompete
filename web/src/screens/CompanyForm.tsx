@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { type Draft, type Levels, type Preview, type Profile, type SavedProfile, send } from "../lib/api";
 import { number, parseMoney } from "../lib/format";
 import { link } from "../lib/links";
-import { EMPTY, STATES, STATUSES, sameProfile, statusLabel, useIndustries, withSettings } from "../lib/profile";
+import { EMPTY, STATES, STATUSES, sameProfile, stateName, statusLabel, useIndustries, withSettings } from "../lib/profile";
 import { getUnsaved, setUnsaved } from "../lib/unsaved";
 import { PickMany } from "../ui/Filters";
 
@@ -44,7 +44,8 @@ export function CompanyForm(props: {
 
   const preview = useQuery({
     queryKey: ["preview", settled],
-    queryFn: () => send<Preview>("POST", "/api/profile/preview", settled),
+    // Passing the signal stops the count for a version of the form that has since changed.
+    queryFn: ({ signal }) => send<Preview>("POST", "/api/profile/preview", settled, signal),
     placeholderData: keepPreviousData,
     retry: false,
   });
@@ -58,7 +59,7 @@ export function CompanyForm(props: {
       setBase(saved);
       client.setQueryData(["profile"], saved);
       client.invalidateQueries({
-        predicate: (q) => ["overview", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
+        predicate: (q) => ["overview", "facets", "notices", "notice", "contracts", "contract", "timeline"].includes(q.queryKey[0] as string),
       });
       props.onSaved();
     },
@@ -137,7 +138,7 @@ export function CompanyForm(props: {
 
         <Group
           title="Work you would bid on"
-          note="Short phrases a buyer would put in a title. The number is how many titles use each one. Common other names count too, such as custodial for janitorial."
+          note="Short phrases a buyer would put in a title. The number is how many of the notices and contracts found use it, in a notice’s title or a contract’s description. Common other names count too, such as custodial for janitorial."
         >
           <Words
             label="Add a phrase"
@@ -496,6 +497,9 @@ function Evidence({ draft }: { draft: Draft }) {
           ` Dropped because nothing in the source backed them up: ${draft.unproven.join(", ")}. Add their phrases below if they’re right.`}
         {draft.unproven_certifications.length > 0 &&
           ` Not ticked, because the source doesn’t say so: ${draft.unproven_certifications.map(statusLabel).join(", ")}.`}
+        {draft.unproven_states.length > 0 &&
+          ` Not chosen, because the source doesn’t say you work there: ${draft.unproven_states.map(stateName).join(", ")}.`}
+        {draft.states.length > 0 && " Choosing states hides work in other places."}
         {draft.clipped && " The source was long, so only the first part was read."}
       </p>
       <ul>
@@ -509,6 +513,12 @@ function Evidence({ draft }: { draft: Draft }) {
           <li key={c.status}>
             <strong>{statusLabel(c.status)}</strong>
             <q>{c.quote}</q>
+          </li>
+        ))}
+        {draft.states.map((s) => (
+          <li key={s.state}>
+            <strong>{stateName(s.state)}</strong>
+            <q>{s.quote}</q>
           </li>
         ))}
       </ul>

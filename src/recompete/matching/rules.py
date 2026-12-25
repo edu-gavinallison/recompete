@@ -167,7 +167,15 @@ def _found(con, table: str, columns: str, terms: list[str]) -> dict[int, list[st
     return found
 
 
-def match_notices(con: sqlite3.Connection, p: Profile) -> list[Match]:
+# A notice you can still answer.
+LIVE = (
+    "((kind = 'open' AND deadline_utc >= :now) OR "
+    "(kind = 'early' AND (deadline_utc = '' OR deadline_utc >= :now)))"
+)
+
+
+def match_notices(con: sqlite3.Connection, p: Profile, live_only: bool = False) -> list[Match]:
+    """Closed and awarded notices are matched too, so that every stage can show what fits."""
     title = _found(con, "notices_fts", "title", p.keywords)
     text = _found(con, "notices_fts", "description", p.keywords)
     excluded = _hits(con, "notices_fts", "title", p.exclude)
@@ -175,9 +183,7 @@ def match_notices(con: sqlite3.Connection, p: Profile) -> list[Match]:
     matches = []
     for r in con.execute(
         "SELECT rowid, id, title, description, naics, set_aside_code, state, country FROM notices "
-        "WHERE active = 1 AND latest = 1 AND ("
-        "  (kind = 'open' AND deadline_utc >= :now) OR "
-        "  (kind = 'early' AND (deadline_utc = '' OR deadline_utc >= :now)))",
+        f"WHERE active = 1 AND latest = 1{f' AND {LIVE}' if live_only else ''}",
         {"now": now()},
     ):
         if r["rowid"] in excluded or not may_bid(r["set_aside_code"], p.statuses):
@@ -242,7 +248,7 @@ def _uses(keyword: str, words: Counter[str]) -> int:
 
 def preview(con: sqlite3.Connection, p: Profile) -> dict:
     """Counts for a profile that hasn't been saved, plus codes and words worth a look."""
-    notices, contracts = match_notices(con, p), match_contracts(con, p)
+    notices, contracts = match_notices(con, p, live_only=True), match_contracts(con, p)
     running = {
         id for (id,) in con.execute("SELECT id FROM contracts WHERE end_date >= date('now')")
     }
@@ -251,12 +257,13 @@ def preview(con: sqlite3.Connection, p: Profile) -> dict:
         counted = Counter(m.level for m in matches)
         return {"strong": counted[STRONG], "good": counted[GOOD], "possible": counted[POSSIBLE]}
 
+    ahead = [m for m in contracts if m.record_id in running]
     words: Counter[str] = Counter()
-    for m in [*notices, *contracts]:
+    for m in [*notices, *ahead]:
         words.update(t.lower() for t in m.title)
     return {
         "notices": levels(notices),
-        "contracts": levels([m for m in contracts if m.record_id in running]),
+        "contracts": levels(ahead),
         "keywords": {k: _uses(k, words) for k in p.keywords},
         "suggested_naics": _suggest_codes(con, p, notices, contracts),
     }

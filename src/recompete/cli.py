@@ -48,12 +48,31 @@ def _sync(path: Path, keys: list[str], everything: bool) -> int:
     return 1 if failed else 0
 
 
+def _answers(port: int) -> bool:
+    """Whether a program is reachable at localhost on this port.
+
+    One that listens on every address, or only on IPv6, doesn't stop us from taking the port on
+    a Mac, but a browser would open that program instead.
+    """
+    if not 0 < port < 65536:
+        return False
+    for host in ("127.0.0.1", "::1"):
+        try:
+            socket.create_connection((host, port), timeout=0.5).close()
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def _claim(port: int) -> socket.socket | None:
     """The port, or None after explaining why it can't be used."""
     claimed = socket.socket()
     if os.name == "posix":  # elsewhere this would let two programs share the port
         claimed.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
+        if _answers(port):
+            raise OSError(errno.EADDRINUSE, "Address already in use")
         claimed.bind(("127.0.0.1", port))
         claimed.listen()
     except (OSError, OverflowError) as err:

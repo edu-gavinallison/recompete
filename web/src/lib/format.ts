@@ -186,10 +186,17 @@ export function underLarger(awardType: string): { label: string; note: string } 
   return null;
 }
 
+/** The Department of Defense publishes its contracts and their changes 90 days late. */
+export const publishedLate = (agency: string) => agency === "Department of Defense";
+
 /** What past-due and recently edited contracts usually mean. */
-export function renewalSignal(endDate: string, lastModified: string): string | null {
-  if (daysUntil(endDate) >= 0) return null;
-  return lastModified >= endDate
-    ? "Edited since it ended, so it may have been extended"
+export function renewalSignal(endDate: string, lastModified: string, agency: string): string | null {
+  if (daysUntil(endDate) >= 0)
+    return publishedLate(agency)
+      ? "Defense publishes changes 90 days late, so this end date may already be out of date"
+      : null;
+  if (lastModified >= endDate) return "Edited since it ended, so it may have been extended";
+  return publishedLate(agency)
+    ? "Defense publishes changes 90 days late, so an extension may not show yet"
     : "No edits since it ended, so check its status";
 }

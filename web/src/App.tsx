@@ -1,7 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { type Facets, get } from "./lib/api";
 import { link } from "./lib/links";
 import { useProfile } from "./lib/profile";
+import { useDrafting } from "./lib/drafting";
 import { useUnsaved } from "./lib/unsaved";
 import { useUrl } from "./lib/url";
 import { Contracts } from "./screens/Contracts";
@@ -16,6 +15,8 @@ const PAGES = [
   { path: "/recompetes", label: "Recompetes" },
   { path: "/company", label: "Company" },
 ];
+
+const DRAFTING = { reading: "Drafting", writing: "Drafting", failed: "Draft failed", done: "Draft ready" };
 
 function Welcome() {
   const { data } = useStatus();
@@ -48,11 +49,11 @@ export function App() {
   const { path } = useUrl();
   useRefreshAfterSync();
   const unsaved = useUnsaved();
+  const drafting = useDrafting();
   const status = useStatus();
   const profile = useProfile();
-  const facets = useQuery({ queryKey: ["facets"], queryFn: () => get<Facets>("/api/facets") });
   const active = PAGES.find((p) => p.path === path)?.path ?? "/";
-  const noData = facets.data && !facets.data.notice_agencies.length && !facets.data.contract_agencies.length;
+  const noData = status.data && !status.data.has_data;
 
   return (
     <div className="app">
@@ -64,7 +65,9 @@ export function App() {
           {PAGES.map((p) => (
             <a key={p.path} {...link(p.path)} aria-current={active === p.path ? "page" : undefined}>
               {p.label}
-              {p.path === "/company" && unsaved && <small>Not saved</small>}
+              {p.path === "/company" && (drafting || unsaved) && (
+                <small>{drafting ? DRAFTING[drafting.stage] : "Not saved"}</small>
+              )}
             </a>
           ))}
         </nav>
@@ -72,13 +75,13 @@ export function App() {
       </header>
       <main key={active}>
         {status.error && <p className="banner">{status.error.message}</p>}
-        {facets.data && !noData && <Incomplete />}
+        {status.data && !noData && <Incomplete />}
         {noData ? (
           <Welcome />
         ) : profile.isPending ? null : active === "/opportunities" ? (
-          <Notices facets={facets.data} />
+          <Notices />
         ) : active === "/recompetes" ? (
-          <Contracts facets={facets.data} />
+          <Contracts />
         ) : active === "/company" ? (
           <Company />
         ) : (

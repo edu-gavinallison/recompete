@@ -1,3 +1,5 @@
+import asyncio
+import sqlite3
 import time
 
 import pytest
@@ -5,6 +7,7 @@ from conftest import FakeSource, make_notice
 from fastapi.testclient import TestClient
 
 from recompete.ai import drafting, providers
+from recompete.api import app as app_module
 from recompete.api.app import create_app
 from recompete.matching import rules
 from recompete.sources import SourceError
@@ -182,3 +185,63 @@ def test_broken_addresses_are_explained(client, address):
     answer = client.post("/api/profile/read-website", json={"address": address})
     assert answer.status_code == 422
     assert "Enter a web address" in answer.json()["detail"]
+
+
+def test_counting_stops_when_nobody_waits_for_it(path, monkeypatch):
+    """The form drops a count when it changes, and a pile of dropped counts held up saving."""
+    outcome = []
+
+    def count_for_long(con, _profile):
+        try:
+            con.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000000)"
+                "SELECT max(i) FROM n"
+            ).fetchone()
+            outcome.append("finished")
+        except sqlite3.OperationalError:
+            outcome.append("stopped")
+            raise
+
+    monkeypatch.setattr(rules, "preview", count_for_long)
+    app = create_app(path)
+    body = b'{"keywords": ["help desk"]}'
+    messages = [{"type": "http.request", "body": body}, {"type": "http.disconnect"}]
+    scope = {
+        "type": "http", "method": "POST", "path": "/api/profile/preview", "query_string": b"",
+        "headers": [(b"host", b"localhost"), (b"content-type", b"application/json")],
+    }  # fmt: skip
+
+    async def leave():
+        async def receive():
+            if len(messages) == 1:
+                await asyncio.sleep(0.2)
+            return messages.pop(0) if messages else await asyncio.Event().wait()
+
+        async def send(_):
+            pass
+
+        await app(scope, receive, send)
+
+    asyncio.run(leave())
+    assert outcome == ["stopped"]
+
+
+def test_a_sync_makes_the_links_again(client, monkeypatch):
+    made = []
+    monkeypatch.setattr(app_module.links, "refresh", made.append)
+    client.post("/api/sync/fake")
+    finish(client)
+    assert len(made) == 1
+
+
+def test_another_program_on_this_computer_cannot_write(client):
+    """Another port on localhost counts as the same site."""
+    headers = {"sec-fetch-site": "same-site"}
+    assert client.post("/api/sync/fake", headers=headers).status_code == 403
+
+
+def test_the_app_knows_when_there_is_no_data_yet(client):
+    assert client.get("/api/status").json()["has_data"] is False
+    client.post("/api/sync/fake")
+    finish(client)
+    assert client.get("/api/status").json()["has_data"] is True

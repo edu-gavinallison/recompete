@@ -7,6 +7,7 @@ import re
 from pydantic import ValidationError
 
 from recompete.ai.providers import AIError, Model, ask
+from recompete.matching.places import NAMES, UNCLEAR
 from recompete.matching.profile import Profile, industries
 
 STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI AS MP".split()  # fmt: skip # noqa: E501, SIM905
@@ -118,7 +119,22 @@ NOT_YET_OR_ANYMORE = re.compile(
     re.IGNORECASE,
 )
 DENIED_AFTER = re.compile(
-    r"\W*(?:certifi\w+|status)?\W*(?:is\s+)?(?:no|none|n/a|pending|expired|applied)\b",
+    r"\W*(?:certifi\w+|status|participa\w+)?\W*(?:(?:is|was|has)\s+)?"
+    r"(?:not?|none|n/a|pending|expired|ended|lapsed|applied)\b",
+    re.IGNORECASE,
+)
+# "In 2015 we were an 8(a) participant", but not "we were awarded 8(a) status".
+IN_THE_PAST = re.compile(
+    r"\b(?:was|were|used to be|had been)\s+"
+    r"(?!awarded|granted|certified|approved|accepted|named|recognized)(?:\w+\s+){0,3}$",
+    re.IGNORECASE,
+)
+# "Our partner is a HUBZone company": what follows is about someone else, up to the next "we are".
+ABOUT_OTHERS = re.compile(
+    r"\b(?:partner(?:s|ed|ing)?|mentors?|prot[e\u00e9]g[e\u00e9]s?|"
+    r"subcontract(?:s|ed|ing|ors?)?|team(?:s|ed|ing)?(?: up)? with|joint ventures?|clients?|"
+    r"customers?|suppliers?|vendors?)\b"
+    r"(?!.*\b(?:we are|we're|we\u2019re|we hold|our company is)\b)",
     re.IGNORECASE,
 )
 # "We help woman-owned firms" is about customers.
@@ -129,14 +145,14 @@ FOR_OTHERS = re.compile(
     re.IGNORECASE,
 )
 OTHERS_AFTER = re.compile(
-    r"[\s-]*(?:owned)?\s*(?:(?:small|certified|disadvantaged|and)\s+){0,3}(?:businesses|firms|companies|owners?|customers?|clients?|"
+    r"[\s-]*(?:owned)?\s*(?:(?:small|certified|disadvantaged|and)\s+){0,3}(?:businesses|firms|companies|partners?|subcontractors?|suppliers?|vendors?|owners?|customers?|clients?|"
     r"loans?|administration)\b",
     re.IGNORECASE,
 )
-# "Suite 8A"
+# "Suite 8A" and "#8A"
 NUMBERED = re.compile(
     r"\b(?:suite|ste|unit|apt|room|rm|gate|floor|building|bldg|section|exhibit|appendix|form|page|"
-    r"route|exit|class|type|size)\b\W*$",
+    r"route|exit|class|type|size)\b\W*$|#\s*$",
     re.IGNORECASE,
 )
 
@@ -149,12 +165,82 @@ def proves(sentence: str, status: str) -> bool:
         after = sentence[found.end() :]
         if DENIED.search(before) or NOT_YET_OR_ANYMORE.search(before) or DENIED_AFTER.match(after):
             continue
+        if IN_THE_PAST.search(before) or ABOUT_OTHERS.search(before):
+            continue
         if FOR_OTHERS.search(before) or OTHERS_AFTER.match(after):
             continue
         if "(" not in found[0] and NUMBERED.search(before):
             continue
         return True
     return False
+
+
+STATE_NAMES = {
+    **NAMES,
+    "washington": "WA",
+    "district of columbia": "DC",
+    "virgin islands": "VI",
+    "american samoa": "AS",
+    "northern mariana islands": "MP",
+}
+# A full name, or a code in capitals. "Washington, D.C." is not the state.
+STATE = re.compile(
+    rf"\b(?:(?i:({'|'.join(sorted(STATE_NAMES, key=len, reverse=True))}))"
+    rf"|({'|'.join(STATES)}))\b(?!,? D\.?C\b)"
+)
+# The words before a state say why it is mentioned. The last of these decides.
+WORK_THERE = re.compile(
+    r"\b(?:serv(?:e|es|ed|ing)|work(?:s|ed|ing)?|operat(?:e|es|ing)|cover(?:s|ing|age)?|"
+    r"service areas?|sites?|projects?|jobs|clients?|customers?|licensed|across|throughout|"
+    r"provid(?:e|es|ing)|perform(?:s|ed|ing)?|(?:services?|agencies|facilities) in|"
+    r"we (?!are\b|were\b|have\b|opened\b|moved\b)\w+)\b",
+    re.IGNORECASE,
+)
+ONLY_AN_ADDRESS = re.compile(
+    r"\b(?:headquarter\w*|hq|based|located|locations?|offices?|address|incorporat\w+|"
+    r"corporation|registered|organized|founded|established|laws of|contact|visit|call|mail|"
+    r"p\.?o\.? box|street|suite|ave(?:nue)?|road)\b",
+    re.IGNORECASE,
+)
+ADDRESS_AFTER = re.compile(
+    r"[\s,]*(?:\d{5}\b|(?:corporation|company|llc|inc|limited|non-?profit)\b)", re.IGNORECASE
+)
+# "Areas we serve", with the states on the lines below it.
+AREAS = re.compile(
+    r"\b(?:areas?|states?|locations?|places)\b.{0,20}\b(?:serv|cover|work)\w*|\bservice areas?\b"
+    r"|\bwhere we work\b",
+    re.IGNORECASE,
+)
+
+
+def states_worked_in(text: str) -> dict[str, str]:
+    """States the text says the company works in, with the sentence that says so.
+
+    Choosing a state hides work elsewhere, so an office address or where the company was
+    registered isn't enough.
+    """
+    found: dict[str, str] = {}
+    under = ""  # the heading above a list of places
+    for sentence in sentences(text):
+        if AREAS.search(sentence) and len(sentence) < 60:
+            under = sentence.strip()
+        elif not STATE.search(sentence) or len(sentence) > 60:
+            under = ""
+        for place in STATE.finditer(sentence):
+            if place[2] in UNCLEAR and sentence.isupper():
+                continue  # the words "IN" and "OR", not the states
+            before = sentence[: place.start()]
+            why = max(WORK_THERE.finditer(before), key=lambda m: m.end(), default=None)
+            address = max(ONLY_AN_ADDRESS.finditer(before), key=lambda m: m.end(), default=None)
+            if ADDRESS_AFTER.match(sentence[place.end() :]) or DENIED.search(before):
+                continue
+            if address and (not why or why.end() < address.end()):
+                continue
+            if why or under:
+                code = place[2] or STATE_NAMES[place[1].lower()]
+                quote = sentence.strip()
+                found.setdefault(code, quote if why or quote == under else f"{under} {quote}")
+    return found
 
 
 def _words(value: object) -> str:
@@ -188,7 +274,7 @@ def _tidy(answer: dict) -> dict:
             if _words(s.get("name"))
         ][:10],
         "certifications": [
-            {"status": c["status"], "quote": _words(c.get("quote"))}
+            {"status": _words(c["status"]), "quote": _words(c.get("quote"))}
             for c in certifications
             if _words(c.get("status")) in PROOF
         ],
@@ -237,6 +323,8 @@ def draft(model: Model, text: str) -> dict:
             c["quote"] = next((s for s in said if proves(s, c["status"])), "").strip()[:300]
     certifications = [c for c in claimed if c["quote"]]
     held = {c["status"] for c in certifications}
+    worked_in = states_worked_in(sent)
+    states = [s for s in dict.fromkeys(answer["states"]) if s in worked_in]
     keywords = [k[:80] for s in services for k in s["keywords"] if len(k) >= 2]
     try:
         profile = Profile(
@@ -245,7 +333,7 @@ def draft(model: Model, text: str) -> dict:
             keywords=keywords[:60],
             naics=[c for c in answer["naics"] if len(c) == 6 and c in industries()][:6],
             statuses=[c["status"] for c in certifications],
-            states=answer["states"],
+            states=states,
         )
     except ValidationError:
         profile = Profile(name=answer["name"], keywords=[])
@@ -254,6 +342,8 @@ def draft(model: Model, text: str) -> dict:
         "services": services,
         "certifications": certifications,
         "unproven_certifications": sorted({c["status"] for c in claimed} - held),
+        "states": [{"state": s, "quote": worked_in[s][:300]} for s in states],
+        "unproven_states": sorted(set(answer["states"]) - set(states)),
         "unproven": [s["name"] for s in unproven],
         "clipped": len(text) > len(sent),
     }

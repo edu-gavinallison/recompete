@@ -14,7 +14,7 @@ from pathlib import Path
 
 from platformdirs import user_data_path
 
-from recompete.models import Contract, Notice
+from recompete.models import AWARD, OPEN, Contract, Notice
 from recompete.sources.base import Progress, Source, SourceError
 from recompete.store import versions
 
@@ -219,12 +219,28 @@ def _changes_since(con: sqlite3.Connection, source: Source) -> date | None:
     return datetime.fromisoformat(last).date() if age < COMPLETE_EVERY else None
 
 
+def _listed(notices: list[sqlite3.Row], at: str) -> int:
+    """Which of one notice's versions to list, newest first: the newest, unless that hides a bid.
+
+    Agencies also post site visits, questions and early notices under a solicitation's number.
+    Those don't close it. A later award or solicitation does replace it.
+    """
+    for position, notice in enumerate(notices):
+        if notice["kind"] == AWARD:
+            break
+        if notice["kind"] == OPEN:
+            return position if notice["deadline_utc"] >= at else 0
+    return 0
+
+
 def mark_latest(con: sqlite3.Connection) -> None:
-    """Amendments are posted as new notices; keep only the newest in listings."""
+    """Amendments are posted as new notices; keep only one of each in listings."""
+    at = now()
     latest: dict[int, int] = {}
     before: dict[int, int] = {}
     rows = con.execute(
-        "SELECT rowid, source, solicitation, agency, subagency, title, naics, latest FROM notices "
+        "SELECT rowid, source, solicitation, agency, subagency, title, naics, latest, kind, "
+        "deadline_utc FROM notices "
         "WHERE active = 1 "
         "ORDER BY source, solicitation, agency, subagency, posted DESC, native_id DESC"
     )
@@ -232,8 +248,9 @@ def mark_latest(con: sqlite3.Connection) -> None:
         notices = list(same)
         groups = versions.split(notices) if notices[0]["solicitation"] else [[n] for n in notices]
         for group in groups:
+            listed = _listed(group, at)
             for position, notice in enumerate(group):
-                latest[notice["rowid"]] = int(position == 0)
+                latest[notice["rowid"]] = int(position == listed)
                 before[notice["rowid"]] = notice["latest"]
     con.executemany(
         "UPDATE notices SET latest = ? WHERE rowid = ?",

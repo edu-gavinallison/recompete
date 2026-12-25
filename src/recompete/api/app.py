@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import threading
@@ -15,7 +16,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -170,7 +171,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     finally:
         con.close()
     manager = SyncManager(path, sources)
-    # Data downloaded by an earlier version has no links yet. This takes seconds.
+    # Links from an earlier version are out of date or missing. Making them takes seconds.
     threading.Thread(target=links.fill, args=(path,), name="links", daemon=True).start()
 
     app = FastAPI(title="Recompete", version=__version__, docs_url="/api/docs", redoc_url=None)
@@ -204,6 +205,7 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         runs = queries.last_runs(con)
         return {
             "version": __version__,
+            "has_data": queries.has_data(con),
             "sources": [
                 {
                     "key": s.key,
@@ -221,9 +223,15 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
             raise HTTPException(404, "No source with that name.")
         return {"started": manager.start(key)}
 
-    @app.get("/api/facets")
-    def facets(con: Con) -> dict:
-        return queries.facets(con)
+    @app.get("/api/facets/notices")
+    def notice_facets(con: Con, f: Annotated[queries.NoticeFilter, Depends(notice_filter)]) -> dict:
+        return queries.notice_facets(con, f)
+
+    @app.get("/api/facets/contracts")
+    def contract_facets(
+        con: Con, f: Annotated[queries.ContractFilter, Depends(contract_filter)]
+    ) -> dict:
+        return queries.contract_facets(con, f)
 
     @app.get("/api/notices")
     def notices(
@@ -284,8 +292,27 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         return saved
 
     @app.post("/api/profile/preview")
-    def preview_profile(con: Con, profile: profiles.Profile) -> dict:
-        return rules.preview(con, profile)
+    async def preview_profile(request: Request, con: Con, profile: profiles.Profile):
+        """Counts what would fit. Stops as soon as the page no longer waits for the answer.
+
+        The form asks again after every change, and counts nobody waits for would slow down a save.
+        """
+        unwanted = threading.Event()
+        con.set_progress_handler(unwanted.is_set, 1_000)
+        counting = asyncio.ensure_future(run_in_threadpool(rules.preview, con, profile))
+        # The body has been read, so the next message says that the page is gone.
+        gone = asyncio.ensure_future(request.receive())
+        try:
+            await asyncio.wait({counting, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if not counting.done():
+                unwanted.set()
+            return await counting
+        except sqlite3.OperationalError:
+            if not unwanted.is_set():
+                raise
+            return Response(status_code=499)  # nobody is there to read it
+        finally:
+            gone.cancel()
 
     @app.post("/api/profile/read-website")
     def read_website(request: WebsiteRequest) -> reading.Reading:

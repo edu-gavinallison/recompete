@@ -256,6 +256,7 @@ def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
     [
         ("security guard services", ["guard services", "security guard"]),
         ("armed security guards", ["armed guard services"]),
+        ("security guard service", ["guard services", "security guard"]),
         ("trash removal", ["refuse removal", "garbage removal", "solid waste removal"]),
         ("Custodial", ["janitorial"]),
         ("welding", []),
@@ -263,3 +264,56 @@ def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
 )
 def test_other_names_for_the_same_work(term, expected):
     assert synonyms.others(term) == expected
+
+
+def test_awards_and_closed_notices_are_matched_too(con, load):
+    load(
+        [
+            make_notice("open", title="Help desk"),
+            make_notice("won", title="Help desk", kind="award"),
+            make_notice("closed", title="Help desk", deadline=later(-1), deadline_utc=later(-1)),
+            make_notice("unrelated", title="Pump", kind="award"),
+        ]
+    )
+    with con:
+        save(con, Profile(**IT))
+    rules.refresh(con)
+
+    def fits(stage):
+        page = queries.list_notices(con, queries.NoticeFilter(stage=stage, fit=2), "fit")
+        return {i["id"] for i in page["items"]}
+
+    assert fits("award") == {"fake-won"}
+    assert fits("live") == {"fake-open"}
+    assert fits("all") == {"fake-open", "fake-won", "fake-closed"}
+    # The form counts what can still be answered.
+    assert rules.preview(con, Profile(**IT))["notices"]["good"] == 1
+
+
+def test_phrase_counts_add_up_to_what_is_found(con, load):
+    load([make_notice("a", title="Help desk"), make_notice("b", title="Help desk", kind="award")])
+    ends = {"runs": later(60)[:10], "ended": later(-30)[:10]}
+    load([make_contract(id, end_date=end) for id, end in ends.items()], full_snapshot=False)
+    found = rules.preview(con, Profile(keywords=["help desk"]))
+    assert (found["notices"]["good"], found["contracts"]["good"]) == (1, 1)
+    assert found["keywords"] == {"help desk": 2}
+
+
+@pytest.mark.parametrize(
+    "code, status",
+    [("8A", "8a"), ("8AN", "8a"), ("HZC", "hubzone"), ("HZS", "hubzone"), ("SDVOSBS", "sdvosb")],
+)
+def test_a_set_aside_is_open_only_to_its_kind_of_business(code, status):
+    assert rules.may_bid(code, ["small", status])
+    assert not rules.may_bid(code, ["small"])
+
+
+def test_work_abroad_is_left_out_when_states_are_chosen(score):
+    abroad = make_notice(title="Help desk", country="DEU")
+    assert score(abroad)
+    assert score(abroad, states=["TX"]) is None
+
+
+def test_excluded_words_leave_contracts_out(score):
+    assert score(make_contract())
+    assert score(make_contract(), exclude=["support"]) is None

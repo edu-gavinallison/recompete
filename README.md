@@ -83,8 +83,11 @@ The contracts include construction and building repair, about one in eight. A
 contract's value is what the agency has committed so far, which can be less than
 its full worth.
 
-End dates are current ones. Option years that haven't been used yet can push
-them back, so check a contract's record before planning around its date.
+End dates are the latest published ones. Option years that haven't been used yet
+can push them back. The Department of Defense, with about four in ten of these
+contracts, publishes changes 90 days late, so one of its contracts may already be
+extended. The app says so on each. Check a contract's record before planning
+around its date.
 
 ## Your company
 
@@ -128,9 +131,9 @@ kinds of link, and each shows its reasons:
   site can be in different states, so when the wording is nearly the same, a
   different state is shown and not treated as a conflict.
 
-On the data of 24 December 2026 there were 362 links, 305 of them likely. In
+On the data of 24 December 2026 there were 362 links, 302 of them likely. In
 just over half, the notice had already closed. Some of the named ones aren't
-replacements: 24 are justifications, special notices and the like.
+replacements: 26 are justifications, special notices and the like.
 
 Two checks of the likely ones, both rough. The rules were adjusted on this same
 data, so expect somewhat worse results on new data.
@@ -138,14 +141,14 @@ data, so expect somewhat worse results on new data.
 - **How often they're right:** Claude, an AI model, read the published text of 45
   picked at random. 28 looked right, 4 looked wrong, and 13 couldn't be settled.
   A later rule removed 2 of the 4. No person has checked them.
-- **How many they miss:** open and early notices named a contract 33 times. With
-  the number hidden, the rules found the right contract 8 times, never picked a
-  wrong one, and proposed nothing the other 25 times.
+- **How many they miss:** open and early notices named a contract 34 times. With
+  the number hidden, the rules found the right contract 7 times, never picked a
+  wrong one, and proposed nothing the other 27 times.
 
 So no link doesn't mean no replacement is out, and a likely link is a lead to
-check. Construction,
-building maintenance and repair (service codes Y and Z), one-off ship repairs
-and goods are never linked as likely.
+check. Construction, building maintenance and repair (service codes Y and Z),
+their design (C), one-off ship repairs, single voyages and goods are never linked
+as likely.
 
 ## AI, if you want it
 
@@ -161,10 +164,17 @@ else works without it.
   The app shows an estimated cost first. Anthropic normally
   keeps the text for 30 days.
 
-Recompete never stores your key, and the model gets no tools. A service is
-dropped unless a sentence from your text backs it up, and a certification is
-ticked only if a sentence says the company holds it. AI still makes mistakes, small local models
-most of all, so check the draft before you save it.
+Recompete never stores your key, and the model gets no tools. Its answer is
+checked against your text:
+
+- **Services:** dropped unless a sentence backs them up.
+- **Certifications:** ticked only if a sentence backs them up. Sentences about
+  partners, customers or the past don't count.
+- **States:** chosen only if the text says the company works there. An office
+  address isn't enough, because choosing a state hides work elsewhere.
+
+These are simple word checks and can be fooled. AI makes mistakes too, small local
+models most of all, so check the draft before you save it.
 
 ## Privacy
 

@@ -66,6 +66,11 @@ def _is_this_computer(host: str) -> bool:
         return False
 
 
+def _direct() -> bool:
+    """Whether to skip proxy settings: text for this computer must not pass through another."""
+    return _is_this_computer(urlsplit(ollama_address()).hostname or "")
+
+
 def _runs_elsewhere(entry: dict) -> str:
     """Who gets the text, or "" when the model runs on this computer."""
     if remote := entry.get("remote_host") or "":
@@ -89,15 +94,22 @@ def claude_ready() -> bool:
 
 def ollama_models() -> list[Model]:
     try:
-        answer = httpx.get(f"{ollama_address()}/api/tags", timeout=2).raise_for_status().json()
+        answer = (
+            httpx.get(f"{ollama_address()}/api/tags", timeout=2, trust_env=not _direct())
+            .raise_for_status()
+            .json()
+        )
     except (httpx.HTTPError, ValueError):
         return []
-    models = sorted(answer.get("models", []), key=lambda m: -m.get("size", 0))
+    listed = answer.get("models") if isinstance(answer, dict) else None
+    usable = [m for m in listed or [] if isinstance(m, dict) and isinstance(m.get("name"), str)]
+    models = sorted(usable, key=lambda m: -(m.get("size") or 0))
     return [
         Model(f"ollama:{m['name']}", m["name"], not host, 24_000, host=host)
         for m in models
         for host in [_runs_elsewhere(m)]
-        if "bert" not in m.get("details", {}).get("family", "")  # search-only models can't write
+        if "bert"
+        not in ((m.get("details") or {}).get("family") or "")  # search-only models can't write
     ]
 
 
@@ -183,6 +195,7 @@ def _ollama(model: Model, system: str, prompt: str, schema: dict) -> str:
         response = httpx.post(
             f"{ollama_address()}/api/chat",
             timeout=httpx.Timeout(600, connect=5),
+            trust_env=not _direct(),
             json={
                 "model": model.id.removeprefix("ollama:"),
                 "stream": False,
@@ -198,8 +211,9 @@ def _ollama(model: Model, system: str, prompt: str, schema: dict) -> str:
         answer = response.json()
     except (httpx.HTTPError, ValueError):
         raise AIError("Ollama stopped answering. Check that it is running.") from None
-    if response.is_error or "message" not in answer:
-        reason = answer.get("error", "no reason given")
+    answer = answer if isinstance(answer, dict) else {}
+    if response.is_error or not isinstance(answer.get("message"), dict):
+        reason = answer.get("error") or "no reason given"
         raise AIError(f"Ollama couldn't run {model.label}: {reason}")
     # Some thinking models put a formatted answer in the thinking field.
     message = answer["message"]

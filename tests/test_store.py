@@ -3,6 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from conftest import later, make_contract, make_notice
 
+from recompete.matching import rules
+from recompete.matching.profile import Profile, save
 from recompete.models import Contract
 from recompete.sources import Source, SourceError
 from recompete.sources.sam import to_utc
@@ -248,13 +250,27 @@ def test_everything_is_fetched_when_asked_or_when_coverage_changed(path):
     assert asked.since is None
 
 
-def test_everything_is_fetched_again_after_a_month(path, con):
+@pytest.mark.parametrize("days_ago, everything", [(20, False), (40, True)])
+def test_everything_is_fetched_again_after_a_month(path, con, days_ago, everything):
     update(path, ChangingSource([make_contract("a")]))
     with con:
-        con.execute("UPDATE sync_runs SET started = '2020-01-01T00:00:00Z'")
+        con.execute("UPDATE sync_runs SET started = ?", (later(-days_ago),))
     source = ChangingSource([make_contract("a")])
     update(path, source)
-    assert source.since is None
+    assert (source.since is None) is everything
+
+
+def test_a_failure_at_the_end_undoes_what_it_was_doing(load, con, monkeypatch):
+    load([make_notice()])
+
+    def fail(con):
+        con.execute("DELETE FROM notices")
+        raise RuntimeError
+
+    monkeypatch.setattr(db, "mark_latest", fail)
+    with pytest.raises(RuntimeError):
+        load([make_notice()])
+    assert notices(con) == ["fake-n1"]
 
 
 def test_a_full_download_drops_contracts_no_longer_listed(path, con):
@@ -330,14 +346,15 @@ def test_pages_continue_where_the_last_one_ended(load, con):
 
 
 def test_the_home_screen_counts_a_week_ahead(load, con):
-    load([make_notice(str(days), deadline_utc=later(days)) for days in (2, 6, 8, 60)])
+    posted = {2: later(-20), 6: later(-2), 8: later(-3), 60: later(-1)}
+    load([make_notice(str(d), deadline_utc=later(d), posted=posted[d][:10]) for d in posted])
     with con:
         con.execute("INSERT INTO matches SELECT id, 3, 1, '{}' FROM notices")
     home = q.overview(con, 2)
-    assert (home["open"], home["due_soon"]) == (4, 2)
+    assert (home["open"], home["due_soon"], home["open_new"]) == (4, 2, 3)
 
 
-def test_filter_menus_cover_every_stage(load, con):
+def test_filter_menus_count_what_the_list_shows(load, con):
     load(
         [
             make_notice("a", state="GA", country="USA", set_aside_code="SBA", set_aside="Small"),
@@ -345,7 +362,143 @@ def test_filter_menus_cover_every_stage(load, con):
             make_notice("abroad", state="GB-LND", country="GBR"),
         ]
     )
-    menus = q.facets(con)
-    assert [(s["value"], s["count"]) for s in menus["notice_states"]] == [("GA", 1), ("OH", 1)]
-    assert {a["value"] for a in menus["notice_agencies"]} == {"Agency A", "Agency B"}
+    menus = q.notice_facets(con, q.NoticeFilter(stage="all"))
+    assert [(s["value"], s["count"]) for s in menus["states"]] == [("GA", 1), ("OH", 1)]
+    assert {a["value"]: a["count"] for a in menus["agencies"]} == {"Agency A": 2, "Agency B": 1}
     assert [(s["value"], s["label"]) for s in menus["set_asides"]] == [("SBA", "Small")]
+    for stage in ("live", "award"):
+        for agency in q.notice_facets(con, q.NoticeFilter(stage=stage))["agencies"]:
+            assert agency["count"] == len(notices(con, stage=stage, agency=[agency["value"]]))
+    assert q.notice_facets(con, q.NoticeFilter(fit=1))["agencies"] == []
+
+
+def test_contract_menus_count_what_the_list_shows(load, con):
+    load(
+        [
+            make_contract("ended", end_date="2020-01-31", state="OH"),
+            make_contract(
+                "ours", end_date="2030-01-31", state="GA", agency="A", funding_agency="B"
+            ),
+            make_contract("theirs", end_date="2030-02-28", state="GA", agency="B"),
+        ],
+        full_snapshot=False,
+    )
+    menus = q.contract_facets(con, q.ContractFilter(ends_from=date(2025, 1, 1)))
+    assert [(a["value"], a["count"]) for a in menus["agencies"]] == [("B", 2), ("A", 1)]
+    assert [(s["value"], s["count"]) for s in menus["states"]] == [("GA", 2)]
+
+
+@pytest.mark.parametrize(
+    "after, listed",
+    [
+        ([("special", "other", 5)], "bid"),
+        ([("early", "early", 5)], "bid"),
+        ([("special", "other", 5), ("second", "other", 5)], "bid"),
+        ([("award", "award", 5)], "award"),
+        ([("special", "other", 5), ("award", "award", 5)], "award"),
+        ([("amended", "open", 20)], "amended"),
+        ([("closed", "open", -1)], "closed"),
+        ([("closed", "open", -1), ("special", "other", 5)], "special"),
+    ],
+)
+def test_a_bid_stays_listed_until_it_is_replaced(load, con, after, listed):
+    """Each case posts more notices under the number of a bid that is open for 10 more days."""
+    posted = [("bid", "open", 10), *after]
+    load(
+        [
+            make_notice(
+                id,
+                kind=kind,
+                solicitation="S1",
+                posted=f"2026-01-0{n + 1}",
+                deadline=later(days),
+                deadline_utc=later(days),
+            )
+            for n, (id, kind, days) in enumerate(posted)
+        ]
+    )
+    assert notices(con, stage="all") == [f"fake-{listed}"]
+
+
+def test_changed_text_is_recorded(load, con):
+    load([make_notice(description="Old scope")])
+    load([make_notice(description="New scope")])
+    [change] = q.get_notice(con, "fake-n1")["changes"]
+    assert (change["field"], change["old"], change["new"]) == (
+        "description",
+        "Old scope",
+        "New scope",
+    )
+
+
+def test_the_latest_change_comes_first(load, con):
+    for number, title in enumerate(["First", "Second", "Third"]):
+        load([make_notice(title=title)])
+        with con:  # all in one second otherwise
+            con.execute(
+                "UPDATE notice_changes SET at = ? WHERE new = ?", (f"2026-01-0{number + 1}", title)
+            )
+    assert [c["new"] for c in q.get_notice(con, "fake-n1")["changes"]] == ["Third", "Second"]
+
+
+def test_stages_keep_awards_and_past_deadlines_apart(load, con):
+    load(
+        [
+            make_notice("award", kind="award", deadline="", deadline_utc=""),
+            make_notice("early", kind="early"),
+            make_notice("undated", kind="early", deadline="", deadline_utc=""),
+            make_notice("over", kind="early", deadline=later(-2), deadline_utc=later(-2)),
+        ]
+    )
+    assert notices(con, stage="award") == ["fake-award"]
+    assert notices(con, stage="early") == ["fake-early", "fake-undated"]
+
+
+def test_lists_come_in_the_order_asked_for(load, con):
+    load(
+        [
+            make_notice("a", title="Help desk", posted="2026-01-01 09:00:00"),
+            make_notice("b", description="Help desk, IT support.", posted="2026-01-03 09:00:00"),
+            make_notice("c", title="Help desk, IT support", posted="2026-01-02 09:00:00"),
+        ]
+    )
+    ends = {"soon": "2027-01-31", "next": "2027-02-28"}
+    work = {"soon": "NETWORK CABLES", "next": "HELP DESK"}
+    load(
+        [make_contract(id, end_date=ends[id], description=work[id]) for id in ends],
+        full_snapshot=False,
+    )
+    assert notices(con, "newest") == ["fake-b", "fake-c", "fake-a"]
+    with con:
+        save(con, Profile(keywords=["help desk", "IT support"], naics=["5415"]))
+    rules.refresh(con)
+    assert notices(con, "fit", fit=1) == ["fake-c", "fake-a", "fake-b"]
+    assert contracts(con, "fit", fit=1) == ["fake-next", "fake-soon"]
+
+
+def test_a_value_range_stops_before_its_upper_end(load, con):
+    """The next range starts there, so a contract is in one of them."""
+    load([make_contract("a", amount=1_000_000)], full_snapshot=False)
+    assert contracts(con, max_amount=1_000_000) == []
+    assert contracts(con, min_amount=1_000_000) == ["fake-a"]
+
+
+def test_the_home_screen_ranks_who_pays(load, con):
+    load(
+        [
+            make_contract("a", end_date=later(60)[:10], agency="Buyer", funding_agency="Payer"),
+            make_contract("b", end_date=later(60)[:10], agency="Buyer", amount=5),
+        ],
+        full_snapshot=False,
+    )
+    with con:
+        save(con, Profile(keywords=["help desk"]))
+    rules.refresh(con)
+    assert [a["value"] for a in q.overview(con, 1)["agencies"]] == ["Payer", "Buyer"]
+
+
+def test_the_place_of_the_data_can_be_chosen(monkeypatch, tmp_path):
+    monkeypatch.setenv("RECOMPETE_DB", str(tmp_path / "mine.db"))
+    assert db.default_path() == tmp_path / "mine.db"
+    monkeypatch.delenv("RECOMPETE_DB")
+    assert db.default_path().name == "recompete.db"

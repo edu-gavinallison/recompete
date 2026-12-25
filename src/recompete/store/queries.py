@@ -360,36 +360,55 @@ def overview(con: sqlite3.Connection, fit: int) -> dict:
     }
 
 
-def facets(con: sqlite3.Connection) -> dict:
-    """Choices for the filter menus, most common first."""
+def has_data(con: sqlite3.Connection) -> bool:
+    found = "SELECT EXISTS (SELECT 1 FROM notices) OR EXISTS (SELECT 1 FROM contracts)"
+    return bool(con.execute(found).fetchone()[0])
 
-    def top(sql: str) -> list[dict]:
-        return [dict(r) for r in con.execute(sql)]
 
-    live = "active = 1 AND latest = 1"
+def _choices(con: sqlite3.Connection, value: str, table: str, where: Where, order: str) -> list:
+    rows = con.execute(
+        f"SELECT {value}, count(*) AS count FROM {table} WHERE {where.sql} "
+        f"GROUP BY value ORDER BY {order}",
+        where.args,
+    )
+    return [dict(r) for r in rows]
+
+
+def notice_facets(con: sqlite3.Connection, f: NoticeFilter) -> dict:
+    """Choices for the filter menus, each with how many records of this list it would show."""
+
+    def choices(value: str, only: str, order: str) -> list:
+        where = notice_where(f)
+        where.add(only)
+        return _choices(con, value, _joined("notices", f.fit), where, order)
+
     return {
-        "notice_agencies": top(
-            f"SELECT agency AS value, count(*) AS count FROM notices WHERE {live} AND agency != '' "
-            "GROUP BY agency ORDER BY count DESC"
+        "agencies": choices("agency AS value", "agency != ''", "count DESC, value"),
+        "states": choices(
+            "state AS value", "length(state) = 2 AND country IN ('USA', '')", "value"
         ),
-        "notice_states": top(
-            f"SELECT state AS value, count(*) AS count FROM notices WHERE {live} "
-            "AND length(state) = 2 AND country IN ('USA', '') GROUP BY state ORDER BY state"
+        "set_asides": choices(
+            "set_aside_code AS value, max(set_aside) AS label",
+            "set_aside_code != ''",
+            "count DESC, value",
         ),
-        "set_asides": top(
-            "SELECT set_aside_code AS value, max(set_aside) AS label, count(*) AS count "
-            f"FROM notices WHERE {live} AND set_aside_code != '' "
-            "GROUP BY set_aside_code ORDER BY count DESC"
-        ),
-        "contract_agencies": top(
-            "SELECT agency AS value, count(*) AS count FROM (SELECT agency FROM contracts "
-            "UNION ALL SELECT funding_agency FROM contracts WHERE funding_agency != agency) "
-            "WHERE agency != '' GROUP BY agency ORDER BY count DESC"
-        ),
-        "contract_states": top(
-            "SELECT state AS value, count(*) AS count FROM contracts WHERE state != '' "
-            "GROUP BY state ORDER BY state"
-        ),
+    }
+
+
+def contract_facets(con: sqlite3.Connection, f: ContractFilter) -> dict:
+    where = contract_where(f)
+    listed = f"SELECT agency, funding_agency FROM {_joined('contracts', f.fit)} WHERE {where.sql}"
+    agencies = con.execute(
+        f"WITH listed AS ({listed}) "
+        "SELECT agency AS value, count(*) AS count FROM (SELECT agency FROM listed "
+        "UNION ALL SELECT funding_agency FROM listed WHERE funding_agency != agency) "
+        "WHERE agency != '' GROUP BY agency ORDER BY count DESC, value",
+        where.args,
+    )
+    where.add("state != ''")
+    return {
+        "agencies": [dict(r) for r in agencies],
+        "states": _choices(con, "state AS value", _joined("contracts", f.fit), where, "value"),
     }
 
 

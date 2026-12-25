@@ -57,7 +57,10 @@ export function PickMany(props: {
       : selected.length === 1
         ? show(only ?? { value: selected[0] })
         : `${props.name}: ${selected.length}`;
-  const visible = props.choices.filter((c) => show(c).toLowerCase().includes(find.toLowerCase()));
+  // One that was picked stays in the menu when this list has none of it, so it can be cleared.
+  const missing = selected.filter((v) => !props.choices.some((c) => c.value === v));
+  const choices = [...props.choices, ...missing.map((value) => ({ value, label: undefined, count: 0 }))];
+  const visible = choices.filter((c) => show(c).toLowerCase().includes(find.toLowerCase()));
 
   return (
     <Menu

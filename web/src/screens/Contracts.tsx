@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { type Contract, type ContractRow, type Facets, get, type Month, type Page } from "../lib/api";
+import { type Contract, type ContractFacets, type ContractRow, get, type Month, type Page } from "../lib/api";
 import {
   calm, daysUntil, endLabel, formatDate, localDate, money, monthEnd, renewalSignal, shortDate, tidyName,
   underLarger,
@@ -59,7 +59,7 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-export function Contracts({ facets }: { facets?: Facets }) {
+export function Contracts() {
   const { params, update } = useUrl();
   const month = params.get("month");
   const { fit } = useShow();
@@ -83,6 +83,12 @@ export function Contracts({ facets }: { facets?: Facets }) {
     queryFn: () => get<Month[]>("/api/contracts/timeline", shape),
     placeholderData: keepPreviousData,
   });
+  const listed = new URLSearchParams([...query].filter(([key]) => ["fit", "ends_from", "ends_to"].includes(key)));
+  const { data: facets } = useQuery({
+    queryKey: ["facets", "contracts", listed.toString()],
+    queryFn: () => get<ContractFacets>("/api/facets/contracts", listed),
+    placeholderData: keepPreviousData,
+  });
   const filter = useCallback(
     (changes: Record<string, string | string[] | null>) => update({ ...changes, page: null, id: null }),
     [update],
@@ -99,7 +105,7 @@ export function Contracts({ facets }: { facets?: Facets }) {
         <SearchBox value={params.get("q") ?? ""} label="Search contracts and companies" onChange={search} />
         <PickMany
           name="Agency"
-          choices={facets?.contract_agencies ?? []}
+          choices={facets?.agencies ?? []}
           selected={params.getAll("agency")}
           onChange={(agency) => filter({ agency })}
         />
@@ -111,7 +117,7 @@ export function Contracts({ facets }: { facets?: Facets }) {
         />
         <PickMany
           name="State"
-          choices={facets?.contract_states ?? []}
+          choices={facets?.states ?? []}
           selected={params.getAll("state")}
           onChange={(state) => filter({ state })}
         />
@@ -232,7 +238,7 @@ function Detail({ id }: { id: string }) {
   });
   if (error) return <LoadProblem what="This contract" error={error} onRetry={() => refetch()} />;
   if (!c) return <div className="message">Loading</div>;
-  const signal = renewalSignal(c.end_date, c.last_modified);
+  const signal = renewalSignal(c.end_date, c.last_modified, c.agency);
   const larger = underLarger(c.award_type);
   const paidByOther = c.funding_agency && c.funding_agency !== c.agency;
   const both = (one: string, two: string) => [one, two !== one && two].filter(Boolean).join(", ");

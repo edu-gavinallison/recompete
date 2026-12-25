@@ -7,7 +7,7 @@ import { Menu } from "./Menu";
 export function useStatus() {
   return useQuery({
     queryKey: ["status"],
-    queryFn: () => get<{ sources: SourceStatus[] }>("/api/status"),
+    queryFn: () => get<{ sources: SourceStatus[]; has_data: boolean }>("/api/status"),
     refetchInterval: (q) => (q.state.data?.sources.some((s) => s.progress) ? 1000 : 60_000),
   });
 }

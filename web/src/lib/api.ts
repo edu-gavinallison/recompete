@@ -131,13 +131,14 @@ export interface Choice {
   count: number;
 }
 
-export interface Facets {
-  notice_agencies: Choice[];
-  notice_states: Choice[];
+/** Choices for the filter menus. The counts are for the list on screen. */
+export interface NoticeFacets {
+  agencies: Choice[];
+  states: Choice[];
   set_asides: Choice[];
-  contract_agencies: Choice[];
-  contract_states: Choice[];
 }
+
+export type ContractFacets = Omit<NoticeFacets, "set_asides">;
 
 export interface Month {
   month: string;
@@ -198,6 +199,9 @@ export interface Draft {
   profile: Profile;
   services: { name: string; quote: string; keywords: string[] }[];
   certifications: { status: string; quote: string }[];
+  /** Where the text says the company works. An address alone doesn't count. */
+  states: { state: string; quote: string }[];
+  unproven_states: string[];
   unproven: string[];
   unproven_certifications: string[];
   clipped: boolean;
@@ -226,7 +230,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, init);
-  } catch {
+  } catch (error) {
+    if (init?.signal?.aborted) throw error; // a newer request took its place
     throw new Error("Recompete isn't running. Start it again from your terminal.");
   }
   if (!response.ok) {
@@ -241,9 +246,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const get = <T>(path: string, params?: URLSearchParams) =>
   request<T>(params?.size ? `${path}?${params}` : path);
 
-export const send = <T>(method: "POST" | "PUT", path: string, body: unknown) =>
+export const send = <T>(method: "POST" | "PUT", path: string, body: unknown, signal?: AbortSignal) =>
   request<T>(path, {
     method,
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
