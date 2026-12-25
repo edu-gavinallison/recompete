@@ -6,6 +6,11 @@ Recompete puts two public datasets side by side on your own computer: every
 active notice on SAM.gov, and the federal contracts on USAspending.gov that are
 about to expire. No account or API key is needed.
 
+![The Overview screen: open bids that fit, contracts ending in the next 12 months by month, and the agencies that pay for this work](docs/overview.png)
+
+*The Overview for a made-up fire safety company, with public data from December
+24, 2026.*
+
 **Status:** early development.
 
 ## Get started
