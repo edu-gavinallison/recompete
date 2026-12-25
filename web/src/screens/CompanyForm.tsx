@@ -138,7 +138,7 @@ export function CompanyForm(props: {
 
         <Group
           title="Work you would bid on"
-          note="Short phrases a buyer would put in a title. The number is how many titles use each one. Common other names count too, such as custodial for janitorial."
+          note="Short phrases a buyer would put in a title. The number is how many of the notices and contracts found use it, in a notice’s title or a contract’s description. Common other names count too, such as custodial for janitorial."
         >
           <Words
             label="Add a phrase"

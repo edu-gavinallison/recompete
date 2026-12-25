@@ -257,12 +257,13 @@ def preview(con: sqlite3.Connection, p: Profile) -> dict:
         counted = Counter(m.level for m in matches)
         return {"strong": counted[STRONG], "good": counted[GOOD], "possible": counted[POSSIBLE]}
 
+    ahead = [m for m in contracts if m.record_id in running]
     words: Counter[str] = Counter()
-    for m in [*notices, *contracts]:
+    for m in [*notices, *ahead]:
         words.update(t.lower() for t in m.title)
     return {
         "notices": levels(notices),
-        "contracts": levels([m for m in contracts if m.record_id in running]),
+        "contracts": levels(ahead),
         "keywords": {k: _uses(k, words) for k in p.keywords},
         "suggested_naics": _suggest_codes(con, p, notices, contracts),
     }

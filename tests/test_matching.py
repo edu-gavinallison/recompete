@@ -287,3 +287,12 @@ def test_awards_and_closed_notices_are_matched_too(con, load):
     assert fits("all") == {"fake-open", "fake-won", "fake-closed"}
     # The form counts what can still be answered.
     assert rules.preview(con, Profile(**IT))["notices"]["good"] == 1
+
+
+def test_phrase_counts_add_up_to_what_is_found(con, load):
+    load([make_notice("a", title="Help desk"), make_notice("b", title="Help desk", kind="award")])
+    ends = {"runs": later(60)[:10], "ended": later(-30)[:10]}
+    load([make_contract(id, end_date=end) for id, end in ends.items()], full_snapshot=False)
+    found = rules.preview(con, Profile(keywords=["help desk"]))
+    assert (found["notices"]["good"], found["contracts"]["good"]) == (1, 1)
+    assert found["keywords"] == {"help desk": 2}
