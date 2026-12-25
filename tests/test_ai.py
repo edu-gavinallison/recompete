@@ -228,6 +228,32 @@ def test_unusable_answers_are_explained(monkeypatch):
         providers.ask(LOCAL, "s", "p", {})
 
 
+@pytest.mark.parametrize("answer", [[], None, "x", {}, {"message": None}, {"error": None}])
+def test_odd_replies_from_ollama_are_explained(monkeypatch, answer):
+    reply = httpx.Response(
+        200, content=json.dumps(answer), request=httpx.Request("GET", "http://x")
+    )
+    monkeypatch.setattr(providers.httpx, "post", lambda *_, **__: reply)
+    with pytest.raises(AIError, match="couldn't run test: no reason given"):
+        providers.ask(LOCAL, "s", "p", {})
+    monkeypatch.setattr(providers.httpx, "get", lambda *_, **__: reply)
+    assert providers.ollama_models() == []
+
+
+@pytest.mark.parametrize(
+    "models", [None, [None, "x", {}, {"name": None}, {"name": "a", "size": None, "details": None}]]
+)
+def test_odd_model_lists_never_fail(monkeypatch, models):
+    reply = httpx.Response(200, json={"models": models}, request=httpx.Request("GET", "http://x"))
+    monkeypatch.setattr(providers.httpx, "get", lambda *_, **__: reply)
+    assert [m.label for m in providers.ollama_models()] == (["a"] if models else [])
+
+
+def test_a_certification_with_spaces_around_it_is_understood(monkeypatch):
+    answer_with(monkeypatch, certifications=[{"status": " sdvosb ", "quote": "an SDVOSB"}])
+    assert drafting.draft(LOCAL, TEXT)["profile"]["statuses"] == ["sdvosb"]
+
+
 def test_claude_schema_has_no_list_limits():
     assert "maxItems" not in json.dumps(providers._without_limits(drafting.SCHEMA))
     assert "maxItems" in json.dumps(drafting.SCHEMA)
@@ -313,6 +339,19 @@ def test_a_real_quote_about_something_else_is_no_evidence(monkeypatch):
         ("We support women-owned businesses", "wosb", False),
         ("We employ service-disabled veterans", "sdvosb", False),
         ("Formerly an 8(a) participant", "8a", False),
+        ("HUBZone: not certified", "hubzone", False),
+        ("Our 8(a) status ended in 2019", "8a", False),
+        ("Our 8(a) certification has expired", "8a", False),
+        ("In 2015 we were an 8(a) participant", "8a", False),
+        ("In 2020 we were awarded 8(a) status", "8a", True),
+        ("We partner with a HUBZone company", "hubzone", False),
+        ("We team with HUBZone certified subcontractors", "hubzone", False),
+        ("Our mentor is an 8(a) firm", "8a", False),
+        ("Our partner Bolt Corp is a service-disabled veteran-owned firm", "sdvosb", False),
+        ("30% of our subcontractors are woman-owned", "wosb", False),
+        ("We work with HUBZone partners", "hubzone", False),
+        ("We help our clients, and we are a HUBZone company", "hubzone", True),
+        ("12 Main Street #8A", "8a", False),
     ],
 )
 def test_which_words_prove_a_certification(quote, status, proven):

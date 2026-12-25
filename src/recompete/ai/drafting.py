@@ -119,7 +119,22 @@ NOT_YET_OR_ANYMORE = re.compile(
     re.IGNORECASE,
 )
 DENIED_AFTER = re.compile(
-    r"\W*(?:certifi\w+|status)?\W*(?:is\s+)?(?:no|none|n/a|pending|expired|applied)\b",
+    r"\W*(?:certifi\w+|status|participa\w+)?\W*(?:(?:is|was|has)\s+)?"
+    r"(?:not?|none|n/a|pending|expired|ended|lapsed|applied)\b",
+    re.IGNORECASE,
+)
+# "In 2015 we were an 8(a) participant", but not "we were awarded 8(a) status".
+IN_THE_PAST = re.compile(
+    r"\b(?:was|were|used to be|had been)\s+"
+    r"(?!awarded|granted|certified|approved|accepted|named|recognized)(?:\w+\s+){0,3}$",
+    re.IGNORECASE,
+)
+# "Our partner is a HUBZone company": what follows is about someone else, up to the next "we are".
+ABOUT_OTHERS = re.compile(
+    r"\b(?:partner(?:s|ed|ing)?|mentors?|prot[e\u00e9]g[e\u00e9]s?|"
+    r"subcontract(?:s|ed|ing|ors?)?|team(?:s|ed|ing)?(?: up)? with|joint ventures?|clients?|"
+    r"customers?|suppliers?|vendors?)\b"
+    r"(?!.*\b(?:we are|we're|we\u2019re|we hold|our company is)\b)",
     re.IGNORECASE,
 )
 # "We help woman-owned firms" is about customers.
@@ -130,14 +145,14 @@ FOR_OTHERS = re.compile(
     re.IGNORECASE,
 )
 OTHERS_AFTER = re.compile(
-    r"[\s-]*(?:owned)?\s*(?:(?:small|certified|disadvantaged|and)\s+){0,3}(?:businesses|firms|companies|owners?|customers?|clients?|"
+    r"[\s-]*(?:owned)?\s*(?:(?:small|certified|disadvantaged|and)\s+){0,3}(?:businesses|firms|companies|partners?|subcontractors?|suppliers?|vendors?|owners?|customers?|clients?|"
     r"loans?|administration)\b",
     re.IGNORECASE,
 )
-# "Suite 8A"
+# "Suite 8A" and "#8A"
 NUMBERED = re.compile(
     r"\b(?:suite|ste|unit|apt|room|rm|gate|floor|building|bldg|section|exhibit|appendix|form|page|"
-    r"route|exit|class|type|size)\b\W*$",
+    r"route|exit|class|type|size)\b\W*$|#\s*$",
     re.IGNORECASE,
 )
 
@@ -149,6 +164,8 @@ def proves(sentence: str, status: str) -> bool:
         before = re.split(r"[.;:!?]|\bbut\b|\bhowever\b", sentence[: found.start()])[-1]
         after = sentence[found.end() :]
         if DENIED.search(before) or NOT_YET_OR_ANYMORE.search(before) or DENIED_AFTER.match(after):
+            continue
+        if IN_THE_PAST.search(before) or ABOUT_OTHERS.search(before):
             continue
         if FOR_OTHERS.search(before) or OTHERS_AFTER.match(after):
             continue
@@ -257,7 +274,7 @@ def _tidy(answer: dict) -> dict:
             if _words(s.get("name"))
         ][:10],
         "certifications": [
-            {"status": c["status"], "quote": _words(c.get("quote"))}
+            {"status": _words(c["status"]), "quote": _words(c.get("quote"))}
             for c in certifications
             if _words(c.get("status")) in PROOF
         ],

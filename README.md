@@ -164,11 +164,17 @@ else works without it.
   The app shows an estimated cost first. Anthropic normally
   keeps the text for 30 days.
 
-Recompete never stores your key, and the model gets no tools. A service is
-dropped unless a sentence from your text backs it up, and a certification is
-ticked only if a sentence says the company holds it. A state is chosen only if the
-text says the company works there, since that hides work elsewhere. AI still makes mistakes, small local models
-most of all, so check the draft before you save it.
+Recompete never stores your key, and the model gets no tools. Its answer is
+checked against your text:
+
+- **Services:** dropped unless a sentence backs them up.
+- **Certifications:** ticked only if a sentence backs them up. Sentences about
+  partners, customers or the past don't count.
+- **States:** chosen only if the text says the company works there. An office
+  address isn't enough, because choosing a state hides work elsewhere.
+
+These are simple word checks and can be fooled. AI makes mistakes too, small local
+models most of all, so check the draft before you save it.
 
 ## Privacy
 
