@@ -170,6 +170,11 @@ export interface Profile {
   max_value: number | null;
 }
 
+export interface SavedProfile extends Profile {
+  /** When it was saved, which also tells one saved version from another. */
+  updated: string;
+}
+
 export interface Levels {
   strong: number;
   good: number;

@@ -34,7 +34,9 @@ export function server(answers: Record<string, Answer>) {
   return sent;
 }
 
-export function show(screen: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+export function show(
+  screen: ReactNode,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } }),
+) {
   return { client, ...render(<QueryClientProvider client={client}>{screen}</QueryClientProvider>) };
 }

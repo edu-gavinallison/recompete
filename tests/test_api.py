@@ -155,3 +155,14 @@ def test_a_first_download_is_matched_as_it_arrives(path, monkeypatch):
         c.post("/api/sync/fake")
         finish(c)
     assert seen == [1000]
+
+
+def test_a_save_never_undoes_one_made_in_another_window(client):
+    first = client.put("/api/profile", json={"keywords": ["help desk"]}).json()
+    second = client.put("/api/profile", json=first | {"keywords": ["roof repair"]})
+    assert second.status_code == 200
+    for stale in (first, first | {"updated": None}):
+        answer = client.put("/api/profile", json=stale | {"keywords": ["mowing"]})
+        assert answer.status_code == 409
+        assert "another window" in answer.json()["detail"]
+    assert client.get("/api/profile").json()["keywords"] == ["roof repair"]

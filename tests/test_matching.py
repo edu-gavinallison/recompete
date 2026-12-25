@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from recompete.matching import rules
 from recompete.matching.places import ABROAD, mentioned_states, named_states, stated_places
 from recompete.matching.profile import Profile, save
-from recompete.store import queries
+from recompete.store import db, queries
 
 IT = {"keywords": ["help desk", "managed services", "IT support"], "naics": ["5415"]}
 
@@ -229,3 +229,23 @@ def test_other_names_for_the_same_work_count(con, load):
 def test_leaving_words_out_stays_exact(con, load):
     load([make_notice("a", title="Custodial services", naics="561720")])
     assert rules.match_notices(con, Profile(naics=["561720"], exclude=["janitorial"]))
+
+
+def test_a_profile_saved_during_matching_wins(path, load, con, monkeypatch):
+    load([make_notice("a", title="Help desk"), make_notice("b", title="Roof repair")])
+    with con:
+        save(con, Profile(keywords=["help desk"]))
+    real = rules.match_contracts
+
+    def slow(con, profile):
+        monkeypatch.setattr(rules, "match_contracts", real)
+        other = db.connect(path)  # another window or program saves, and matches first
+        with other:
+            save(other, Profile(keywords=["roof repair"]))
+        rules.refresh(other)
+        other.close()
+        return real(con, profile)
+
+    monkeypatch.setattr(rules, "match_contracts", slow)
+    assert rules.refresh(con) == 1
+    assert [r["record_id"] for r in con.execute("SELECT record_id FROM matches")] == ["fake-b"]

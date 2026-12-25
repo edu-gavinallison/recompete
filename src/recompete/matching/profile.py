@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from functools import cache
 from importlib import resources
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints, field_validator, model_validator
-
-from recompete.store.db import now
 
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
 Status = Literal["small", "8a", "hubzone", "sdvosb", "vosb", "wosb", "edwosb", "native", "large"]
@@ -72,6 +71,10 @@ class Profile(BaseModel):
         return self
 
 
+class Outdated(Exception):
+    """The profile was saved somewhere else since this copy of it was read."""
+
+
 def load(con: sqlite3.Connection) -> dict | None:
     row = con.execute("SELECT data, updated FROM profile WHERE id = 1").fetchone()
     if row is None:
@@ -79,9 +82,18 @@ def load(con: sqlite3.Connection) -> dict | None:
     return json.loads(row["data"]) | {"updated": row["updated"]}
 
 
+def replace(con: sqlite3.Connection, profile: Profile, read: str | None) -> None:
+    """Save, unless the profile is no longer the one that was read. None means there was none."""
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        if (load(con) or {}).get("updated") != read:
+            raise Outdated
+        save(con, profile)
+
+
 def save(con: sqlite3.Connection, profile: Profile) -> None:
     con.execute(
         "INSERT INTO profile (id, data, updated) VALUES (1, ?, ?) "
         "ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated = excluded.updated",
-        (profile.model_dump_json(), now()),
+        (profile.model_dump_json(), datetime.now(UTC).isoformat(timespec="microseconds")),
     )

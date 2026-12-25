@@ -220,15 +220,19 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
 
 def refresh(con: sqlite3.Connection) -> int:
     """Score everything again. Run after the profile or the data changes."""
-    saved = load(con)
-    matches: list[Match] = []
-    if saved:
-        profile = Profile.model_validate(saved)
-        matches = match_notices(con, profile) + match_contracts(con, profile)
-    with con:
-        con.execute("DELETE FROM matches")
-        con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
-    return len(matches)
+    while True:
+        saved = load(con)
+        matches: list[Match] = []
+        if saved:
+            profile = Profile.model_validate(saved)
+            matches = match_notices(con, profile) + match_contracts(con, profile)
+        with con:
+            con.execute("BEGIN IMMEDIATE")  # nobody can save a profile from here on
+            if load(con) != saved:
+                continue  # it was saved while this was matching to the old one
+            con.execute("DELETE FROM matches")
+            con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
+        return len(matches)
 
 
 def _uses(keyword: str, words: Counter[str]) -> int:

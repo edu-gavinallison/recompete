@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { get, type Profile } from "./api";
+import { get, type Profile, type SavedProfile } from "./api";
 import { money } from "./format";
 
 export const EMPTY: Profile = {
@@ -15,7 +15,7 @@ export const EMPTY: Profile = {
 };
 
 export const useProfile = () =>
-  useQuery({ queryKey: ["profile"], queryFn: () => get<Profile | null>("/api/profile") });
+  useQuery({ queryKey: ["profile"], queryFn: () => get<SavedProfile | null>("/api/profile") });
 
 export const useIndustries = () =>
   useQuery({
