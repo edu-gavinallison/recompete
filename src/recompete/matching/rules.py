@@ -1,5 +1,7 @@
 """Decides which notices and contracts fit a profile, and says why.
 
+These rules use no AI. If you have AI grade contracts, its grade replaces the level (see grades.py).
+
 There is no hidden formula. A record fits because its title uses your words,
 its industry code is yours, or both:
 
@@ -30,6 +32,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from recompete.matching import grades
 from recompete.matching.places import mentioned_states, stated_places
 from recompete.matching.profile import Profile, _unique, load
 from recompete.matching.synonyms import others
@@ -77,13 +80,14 @@ class Match:
     text: list[str] = field(default_factory=list)
     industry: str = ""
     place: str = ""  # unknown, or the other states its text mentions
+    grade: int | None = None  # from AI, when it has graded the contract
 
     @property
     def row(self) -> tuple:
         reasons = {"title": self.title, "text": self.text, "industry": self.industry}
         if self.place:
             reasons["place"] = self.place
-        return (self.record_id, self.level, len(self.title), json.dumps(reasons))
+        return (self.record_id, self.level, len(self.title), json.dumps(reasons), self.grade)
 
 
 def wording(term: str) -> re.Pattern:
@@ -245,13 +249,18 @@ def refresh(con: sqlite3.Connection) -> int:
         matches: list[Match] = []
         if saved:
             profile = Profile.model_validate(saved)
-            matches = match_notices(con, profile) + match_contracts(con, profile)
+            contracts = grades.apply(con, profile, match_contracts(con, profile))
+            matches = match_notices(con, profile) + contracts
         with con:
             con.execute("BEGIN IMMEDIATE")  # nobody can save a profile from here on
             if load(con) != saved:
                 continue  # it was saved while this was matching to the old one
             con.execute("DELETE FROM matches")
-            con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
+            con.executemany(
+                "INSERT INTO matches (record_id, level, hits, reasons, grade) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (m.row for m in matches),
+            )
         return len(matches)
 
 
@@ -261,7 +270,8 @@ def _uses(keyword: str, words: Counter[str]) -> int:
 
 def preview(con: sqlite3.Connection, p: Profile) -> dict:
     """Counts for a profile that hasn't been saved, plus codes and words worth a look."""
-    notices, contracts = match_notices(con, p, live_only=True), match_contracts(con, p)
+    notices = match_notices(con, p, live_only=True)
+    contracts = grades.apply(con, p, match_contracts(con, p))
     running = {
         id for (id,) in con.execute("SELECT id FROM contracts WHERE end_date >= date('now')")
     }

@@ -15,7 +15,7 @@ PAGE_SIZE = 50
 NOTICE_LIST = (
     "id, source, title, kind, type_label, url, posted, deadline, deadline_utc, solicitation, "
     "agency, subagency, office, set_aside_code, set_aside, naics, psc, state, city, country, "
-    "first_seen, changed_at, substr(description, 1, 280) AS excerpt, level, reasons"
+    "first_seen, changed_at, substr(description, 1, 280) AS excerpt, level, reasons, grade"
 )
 # A notice you can still answer that is linked to the contract.
 REPLACEMENT_OUT = (
@@ -29,7 +29,7 @@ CONTRACT_LIST = (
     "id, source, award_id, incumbent, url, start_date, end_date, amount, "
     "agency, subagency, funding_agency, funding_subagency, naics, naics_label, psc, psc_label, "
     "state, award_type, last_modified, substr(description, 1, 280) AS excerpt, "
-    f"level, reasons, {REPLACEMENT_OUT} AS replacement_out"
+    f"level, reasons, grade, {REPLACEMENT_OUT} AS replacement_out"
 )
 
 
@@ -124,9 +124,9 @@ def _everything(con: sqlite3.Connection, table: str, f, where_for, total: int) -
 
 def _match(con: sqlite3.Connection, record_id: str) -> dict:
     row = con.execute(
-        "SELECT level, reasons FROM matches WHERE record_id = ?", (record_id,)
+        "SELECT level, reasons, grade FROM matches WHERE record_id = ?", (record_id,)
     ).fetchone()
-    return _with_reasons(row) if row else {"level": None, "reasons": None}
+    return _with_reasons(row) if row else {"level": None, "reasons": None, "grade": None}
 
 
 def _links(con: sqlite3.Connection, columns: str, join: str, where: str, value: str) -> list[dict]:
@@ -282,7 +282,9 @@ def list_contracts(
     con: sqlite3.Connection, f: ContractFilter, sort: str, page: int = 1, size: int = PAGE_SIZE
 ) -> dict:
     order = {
-        "fit": "level DESC, hits DESC, end_date, contracts.rowid",
+        # One without a grade yet goes in the middle of its level.
+        "fit": "level DESC, coalesce(grade, CASE level WHEN 3 THEN 85 WHEN 2 THEN 60 ELSE 25 END) "
+        "DESC, hits DESC, end_date, contracts.rowid",
         "ending": "end_date, amount DESC, contracts.rowid",
         "value": "amount DESC, contracts.rowid",
     }[sort]

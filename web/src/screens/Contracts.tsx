@@ -10,6 +10,7 @@ import { apiParams, navigate, useUrl } from "../lib/url";
 import { Hidden, Nothing } from "../ui/Hidden";
 import { PickMany, PickOne, SearchBox } from "../ui/Filters";
 import { Fit, WhyItFits } from "../ui/Fit";
+import { Grading } from "../ui/Grading";
 import { type Column, Facts, LoadProblem, Records, When } from "../ui/Records";
 import { LinkedNotices } from "../ui/Linked";
 import { Show, useShow } from "../ui/Show";
@@ -99,6 +100,7 @@ export function Contracts() {
     <>
       <div className="pagehead listing">
         <h1>Recompetes</h1>
+        <Grading />
         <Show />
       </div>
       <div className="filters">
@@ -259,7 +261,7 @@ function Detail({ id }: { id: string }) {
       <Term contract={c} />
       {signal && <p className="note">{signal}.</p>}
       {larger && <p className="note">{larger.note}</p>}
-      <WhyItFits level={c.level} reasons={c.reasons} source="description" />
+      <WhyItFits level={c.level} reasons={c.reasons} grade={c.grade} source="description" />
       <LinkedNotices notices={c.notices} holder={holder(c)} />
       <div className="actions">
         <a className="button primary" href={c.url} target="_blank" rel="noreferrer">

@@ -21,13 +21,18 @@ export function Fit({ level }: { level: Level | null }) {
 const words = (list: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(list);
 
 /** The rule that matched, in full. */
-export function WhyItFits({ level, reasons, source }: FitData & { source: "title" | "description" }) {
+export function WhyItFits({ level, reasons, grade, source }: FitData & { source: "title" | "description" }) {
   const { data: industries } = useIndustries();
   if (!level || !reasons) return null;
   return (
     <section className="why" aria-label="Why it fits">
       <Fit level={level} />
       <ul>
+        {grade != null && (
+          <li>
+            AI graded the work <strong>{grade} out of 100</strong> for your company
+          </li>
+        )}
         {reasons.title.length > 0 && (
           <li>
             The {source} mentions <strong>{words(reasons.title)}</strong>

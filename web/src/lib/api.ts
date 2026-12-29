@@ -25,6 +25,8 @@ export type Level = 1 | 2 | 3;
 export interface Fit {
   level: Level | null;
   reasons: { title: string[]; text: string[]; industry: string; place?: string } | null;
+  /** 0 to 100, for contracts AI has graded. It decides the level. */
+  grade?: number | null;
 }
 
 /** Why a notice and a contract are linked. */
@@ -203,6 +205,17 @@ export interface FromContracts {
   contracts: number;
   phrases: { phrase: string; yours: number; all: number }[];
   naics: { code: string; yours: number }[];
+}
+
+/** Where grading stands. */
+export interface Grades {
+  claude: boolean;
+  running: boolean;
+  problem: string;
+  /** Different work without a grade, and what grading it would cost. */
+  waiting: number;
+  cents: number;
+  graded: number;
 }
 
 /** Words a model picked from contracts in the company's industries. `read` is how many it chose from. */

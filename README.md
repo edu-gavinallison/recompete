@@ -109,12 +109,17 @@ contracts in your industries and has an AI model pick the ones that mean your
 work. The model reads the list, not the contracts, and you choose which to add.
 Words from contract records count only within your industries.
 
-Matching uses plain rules, not AI, and every record says why it fits:
+Matching uses plain rules, and every record says why it fits:
 
 - **Strong:** your words in the title, and your industry.
 - **Good:** your words in the title, or your industry plus your words in the text.
 - **Possible:** your industry only, or several of your words in the text of a
   record with no industry.
+
+If you like, **Grade with AI** on the Recompetes screen has Claude read what each
+contract that fits is for and grade the work from 0 to 100. The grade then decides
+the level (strong from 70, good from 50) and the order. New and changed contracts
+keep the level the rules gave them until you grade again.
 
 A few kinds of work go by several names. "Janitorial" also finds custodial, and
 "trash" finds refuse and solid waste. The full list is in
@@ -166,8 +171,9 @@ as likely.
 
 ## AI, if you want it
 
-AI is used in two places: writing the draft from a website, file or description,
-and picking words from contract records. Everything else works without it.
+AI is used in three places: writing the draft from a website, file or description,
+picking words from contract records, and grading contracts. Grading needs Claude.
+Everything else works without AI.
 
 - **Ollama:** free, and the text stays on your computer, unless you pick one of
   Ollama's cloud models or run Ollama on another computer. The app says where the
@@ -202,6 +208,8 @@ own. Only this computer can open it. It connects to other computers when you:
   above.
 - **Look for words:** your company's description and phrases, and a list of words
   from contract records, go to the model you picked.
+- **Grade with AI:** your company's description and phrases, and the public
+  descriptions of contracts that fit, go to Anthropic.
 
 Your company and the data are in `recompete.db`, which isn't encrypted. The
 notices include the names, email addresses and phone numbers that agencies

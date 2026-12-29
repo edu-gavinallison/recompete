@@ -55,6 +55,8 @@ def initialise(path: Path | str) -> None:
         if "scope" not in columns:  # made by an earlier version
             con.execute("ALTER TABLE sync_runs ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
             con.execute("ALTER TABLE sync_runs ADD COLUMN complete INTEGER NOT NULL DEFAULT 1")
+        if "grade" not in {row["name"] for row in con.execute("PRAGMA table_info(matches)")}:
+            con.execute("ALTER TABLE matches ADD COLUMN grade INTEGER")
         # Earlier versions read a deadline without a time zone as UTC, which closed it too early.
         con.execute(
             "UPDATE notices SET deadline_utc = strftime('%Y-%m-%dT%H:%M:%SZ', deadline_utc, "

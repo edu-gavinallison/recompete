@@ -25,9 +25,11 @@ const contract = (id: string, award_type: string): ContractRow => ({
 let profile: unknown;
 let pages: number;
 let sent: Sent[];
+let grades: object;
 beforeEach(() => {
   profile = { ...EMPTY, keywords: ["help desk"], updated: "v1" };
   pages = 1;
+  grades = { claude: true, running: false, problem: "", waiting: 17000, graded: 0, cents: 17.4 };
   const page = (items: unknown[]) => ({ total: pages > 1 ? pages * 50 : items.length, page: 1, page_size: 50, everything: null, items });
   sent = server({
     "GET /api/profile": () => profile,
@@ -45,6 +47,8 @@ beforeEach(() => {
         reasons: { words: ["elevator"], holder: false, office: true, place: "" },
       }],
     }),
+    "GET /api/grading": () => grades,
+    "POST /api/grading": () => (grades = { ...grades, running: true }),
     "GET /api/facets/notices": () => ({ agencies: [{ value: "Agency", count: 3 }], states: [], set_asides: [] }),
     "GET /api/facets/contracts": () => ({ agencies: [], states: [] }),
     "GET /api/contracts/timeline": () => [
@@ -143,4 +147,16 @@ test("a contract opens with its notices and a warning about larger agreements", 
   const details = screen.getByRole("region", { name: "Details" });
   expect(details.textContent).toContain("Elevator upkeep");
   expect(details.querySelector(".note")?.textContent).toMatch(/larger/);
+});
+
+test("grading says what it costs, and starts only on a click", async () => {
+  profile = { ...EMPTY, summary: "We fix desks.", keywords: ["help desk"], updated: "v1" };
+  show(<Contracts />);
+  await userEvent.click(await screen.findByRole("button", { name: "Grade with AI" }));
+  const panel = screen.getByRole("group", { name: "AI grades" });
+  expect(panel.textContent).toContain("about 17 cents");
+  expect(sent.some((r) => r.method === "POST")).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Grade 17,000 contracts" }));
+  expect(await screen.findByText(/Claude is grading contracts/)).toBeTruthy();
+  expect(sent.filter((r) => r.method === "POST")).toHaveLength(1);
 });

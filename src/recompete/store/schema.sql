@@ -123,5 +123,19 @@ CREATE TABLE IF NOT EXISTS matches (
   record_id TEXT PRIMARY KEY,
   level INTEGER NOT NULL,  -- 3 strong, 2 good, 1 possible
   hits INTEGER NOT NULL,
-  reasons TEXT NOT NULL
+  reasons TEXT NOT NULL,
+  grade INTEGER  -- 0 to 100, for contracts AI has graded. It decides their level.
 ) WITHOUT ROWID;
+
+-- AI's grades, kept by what the company does and what the contract says.
+CREATE TABLE IF NOT EXISTS grades (
+  company TEXT NOT NULL, work TEXT NOT NULL, grade INTEGER NOT NULL,
+  PRIMARY KEY (company, work)
+) WITHOUT ROWID;
+-- One row: the last time contracts were sent for grading.
+CREATE TABLE IF NOT EXISTS grading (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  batch TEXT NOT NULL, company TEXT NOT NULL, works TEXT NOT NULL, started TEXT NOT NULL,
+  status TEXT NOT NULL,  -- running, done, failed
+  message TEXT NOT NULL
+);
