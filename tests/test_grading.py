@@ -161,3 +161,33 @@ def test_stops_waiting_for_grades_that_never_come(path, con, records, claude, mo
     assert grader._finished(con)
     state = grading.state(con, True)
     assert not state["running"] and "never arrived" in state["problem"]
+
+
+def test_says_done_only_once_the_new_order_is_in(con, records, claude, monkeypatch):
+    grading.start(con)
+    seen, refresh = [], rules.refresh
+
+    def watched(con):
+        seen.append(grading.running(con))
+        return refresh(con)
+
+    monkeypatch.setattr(rules, "refresh", watched)
+    grading.finish(con)
+    assert seen == [True] and not grading.running(con)
+
+
+def test_collects_grades_asked_for_just_as_it_stops_waiting(
+    path, con, records, claude, monkeypatch
+):
+    looks, finish = [], grading.finish
+
+    def click_after_first(con):
+        looks.append(1)
+        done = finish(con)
+        if len(looks) == 1:
+            grading.start(con)
+        return done
+
+    monkeypatch.setattr(grading, "finish", click_after_first)
+    web.Grader(path)._run()
+    assert len(looks) == 2 and not grading.running(con)

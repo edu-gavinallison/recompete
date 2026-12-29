@@ -181,8 +181,10 @@ def finish(con: sqlite3.Connection) -> bool:
             "INSERT OR REPLACE INTO grades VALUES (?, ?, ?)",
             ((last["company"], work, grade) for work, grade in found.items()),
         )
-        con.execute("UPDATE grading SET status = 'done', message = ? WHERE id = 1", (message,))
     rules.refresh(con)
+    # Last, because the screens load the new order as soon as this says it's done.
+    with con:
+        con.execute("UPDATE grading SET status = 'done', message = ? WHERE id = 1", (message,))
     return True
 
 

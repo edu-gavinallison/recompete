@@ -148,12 +148,20 @@ class Grader:
     def _run(self) -> None:
         con = db.connect(self.path)
         try:
-            while not self._finished(con):
-                time.sleep(GRADES_EVERY)
-        finally:
-            con.close()
+            while True:
+                if not self._finished(con):
+                    time.sleep(GRADES_EVERY)
+                    continue
+                with self._lock:  # more may have been sent since
+                    if not grading.running(con):
+                        self._waiting = False
+                        return
+        except BaseException:
             with self._lock:
                 self._waiting = False
+            raise
+        finally:
+            con.close()
 
     def _finished(self, con: sqlite3.Connection) -> bool:
         try:
