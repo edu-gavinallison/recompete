@@ -100,6 +100,15 @@ Tell Recompete what you do and it finds the notices and contracts that fit. Give
 it your website, a PDF or Word file, or a few sentences, or fill in the form
 yourself. You review the draft before it's used and can change it at any time.
 
+If you already hold government contracts, **Find our contracts** suggests phrases
+and industries from them. Contract records often use different words than a
+company's website does. You choose which ones to add.
+
+If you don't, or they aren't enough, **Look for words** gathers the words used by
+contracts in your industries and has an AI model pick the ones that mean your
+work. The model reads the list, not the contracts, and you choose which to add.
+Words from contract records count only within your industries.
+
 Matching uses plain rules, not AI, and every record says why it fits:
 
 - **Strong:** your words in the title, and your industry.
@@ -157,8 +166,8 @@ as likely.
 
 ## AI, if you want it
 
-Only writing the draft from a website, file or description uses AI. Everything
-else works without it.
+AI is used in two places: writing the draft from a website, file or description,
+and picking words from contract records. Everything else works without it.
 
 - **Ollama:** free, and the text stays on your computer, unless you pick one of
   Ollama's cloud models or run Ollama on another computer. The app says where the
@@ -169,8 +178,8 @@ else works without it.
   The app shows an estimated cost first. Anthropic normally
   keeps the text for 30 days.
 
-Recompete never stores your key, and the model gets no tools. Its answer is
-checked against your text:
+Recompete never stores your key, and the model gets no tools. Words it picks are
+dropped unless they were on the list. A draft is checked against your text:
 
 - **Services:** dropped unless a sentence backs them up.
 - **Certifications:** ticked only if a sentence backs them up. Sentences about
@@ -191,6 +200,8 @@ own. Only this computer can open it. It connects to other computers when you:
 - **Have a website read:** it opens up to 6 pages of the site you give it.
 - **Have a draft written:** the text goes to the model you picked, as described
   above.
+- **Look for words:** your company's description and phrases, and a list of words
+  from contract records, go to the model you picked.
 
 Your company and the data are in `recompete.db`, which isn't encrypted. The
 notices include the names, email addresses and phone numbers that agencies

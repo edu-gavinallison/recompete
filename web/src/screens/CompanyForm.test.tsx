@@ -133,3 +133,59 @@ test("a large business can't be ticked together with a small one", async () => {
   await userEvent.click(save());
   await waitFor(() => expect(stored.statuses).toEqual(["hubzone"]));
 });
+
+test("phrases from the company's own contracts are added only when chosen", async () => {
+  await open();
+  server({
+    "GET /api/holders": ({ params }) => (params.get("name") === "Harbor" ? [{ name: "HARBOR LLC", contracts: 4 }] : []),
+    "POST /api/profile/from-contracts": () => ({
+      contracts: 4,
+      phrases: [
+        { phrase: "service desk", yours: 2, all: 90 },
+        { phrase: "oregon", yours: 1, all: 30 },
+      ],
+      naics: [{ code: "238160", yours: 4 }],
+    }),
+    "POST /api/profile/preview": () => new Promise(() => {}),
+    "PUT /api/profile": ({ body: { updated: _, ...profile } }) => store(profile),
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Find our contracts" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Use HARBOR LLC" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Add service desk" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add Roofing Contractors" }));
+  await userEvent.click(save());
+  await waitFor(() => expect(stored).toMatchObject({ keywords: ["help desk"], record_words: ["service desk"], naics: ["238160"] }));
+});
+
+test("a company with no contracts is told so", async () => {
+  await open();
+  server({ "GET /api/holders": () => [], "POST /api/profile/preview": () => new Promise(() => {}) });
+  await userEvent.click(screen.getByRole("button", { name: "Find our contracts" }));
+  expect(await screen.findByText(/No contract here is held by “Harbor”/)).toBeTruthy();
+});
+
+test("words a model picks are added only when chosen", async () => {
+  stored = { ...stored, summary: "We run help desks.", naics: ["238160"] };
+  const model = { id: "ollama:a", label: "Small", local: true, host: "", max_chars: 24000, input_price: 0, output_price: 0 };
+  const more = server({
+    "GET /api/profile": () => stored,
+    "GET /api/industries": () => ({ "238160": "Roofing Contractors" }),
+    "GET /api/ai": () => ({ models: [model], choosers: [model], claude: false, ollama: true }),
+    "POST /api/profile/preview": () => new Promise(() => {}),
+    "POST /api/profile/words": () => ({
+      read: 900,
+      words: [
+        { word: "tier 2", means: "second-level support", contracts: 12 },
+        { word: "itsm", means: "IT service management", contracts: 5 },
+      ],
+    }),
+    "PUT /api/profile": ({ body: { updated: _, ...profile } }) => store(profile),
+  });
+  await open();
+  await userEvent.click(await screen.findByRole("button", { name: "Look for words" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Add tier 2" }));
+  expect(more.find((r) => r.path === "/api/profile/words")?.body.model).toBe("ollama:a");
+  await userEvent.click(save());
+  await waitFor(() => expect(stored.record_words).toEqual(["tier 2"]));
+  expect(screen.getByRole("button", { name: "Add itsm" })).toBeTruthy();
+});

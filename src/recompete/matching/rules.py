@@ -11,6 +11,9 @@ its industry code is yours, or both:
 A few kinds of work go by several names, such as janitorial and custodial. Your
 words cover the others too (see synonyms.py).
 
+Words taken from contract records count only in the title, and only when the
+industry is yours. The same words often mean something else in other industries.
+
 Anything you could not bid on is left out first.
 
 When you choose states, a notice whose place is blank is judged by its text. If
@@ -28,7 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from recompete.matching.places import mentioned_states, stated_places
-from recompete.matching.profile import Profile, load
+from recompete.matching.profile import Profile, _unique, load
 from recompete.matching.synonyms import others
 from recompete.store.db import now
 from recompete.store.queries import phrase
@@ -121,8 +124,12 @@ def _hits(con, table: str, columns: str, terms: list[str]) -> dict[int, list[str
     return found
 
 
+def _ours(code: str, wanted: tuple[str, ...]) -> bool:
+    return bool(wanted) and code.startswith(wanted)
+
+
 def _level(title: list[str], text: list[str], code: str, wanted: tuple[str, ...]) -> int:
-    ours = bool(wanted) and code.startswith(wanted)
+    ours = _ours(code, wanted)
     if title and ours:
         return STRONG
     if title or (ours and text):
@@ -178,6 +185,7 @@ def match_notices(con: sqlite3.Connection, p: Profile, live_only: bool = False) 
     """Closed and awarded notices are matched too, so that every stage can show what fits."""
     title = _found(con, "notices_fts", "title", p.keywords)
     text = _found(con, "notices_fts", "description", p.keywords)
+    record = _hits(con, "notices_fts", "title", p.record_words)
     excluded = _hits(con, "notices_fts", "title", p.exclude)
     wanted = tuple(p.naics)
     matches = []
@@ -189,6 +197,8 @@ def match_notices(con: sqlite3.Connection, p: Profile, live_only: bool = False) 
         if r["rowid"] in excluded or not may_bid(r["set_aside_code"], p.statuses):
             continue
         in_title = title.get(r["rowid"], [])
+        if r["rowid"] in record and _ours(r["naics"], wanted):
+            in_title = _unique([*in_title, *record[r["rowid"]]])
         in_text = [t for t in text.get(r["rowid"], []) if t not in in_title]
         if level := _level(in_title, in_text, r["naics"], wanted):
             ours = r["naics"] if wanted and r["naics"].startswith(wanted) else ""
@@ -203,6 +213,7 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
     title = _found(con, "contracts_fts", "description", p.keywords)
     # Exact words only: "Landscaping Services" is the name of a whole industry.
     text = _hits(con, "contracts_fts", "psc_label naics_label", p.keywords)
+    record = _hits(con, "contracts_fts", "description", p.record_words)
     excluded = _hits(con, "contracts_fts", "description", p.exclude)
     wanted = tuple(p.naics)
     matches = []
@@ -218,6 +229,8 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
             if p.max_value is not None and r["amount"] > p.max_value:
                 continue
         in_title = title.get(r["rowid"], [])
+        if r["rowid"] in record and _ours(r["naics"], wanted):
+            in_title = _unique([*in_title, *record[r["rowid"]]])
         in_text = [t for t in text.get(r["rowid"], []) if t not in in_title]
         if level := _level(in_title, in_text, r["naics"], wanted):
             ours = r["naics"] if wanted and r["naics"].startswith(wanted) else ""
@@ -265,6 +278,7 @@ def preview(con: sqlite3.Connection, p: Profile) -> dict:
         "notices": levels(notices),
         "contracts": levels(ahead),
         "keywords": {k: _uses(k, words) for k in p.keywords},
+        "record_words": {w: words[w.lower()] for w in p.record_words},
         "suggested_naics": _suggest_codes(con, p, notices, contracts),
     }
 

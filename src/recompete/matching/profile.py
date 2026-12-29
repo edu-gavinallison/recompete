@@ -32,6 +32,8 @@ class Profile(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
     keywords: list[Term] = []
+    # Words contract records use for this work. They count only within the company's industries.
+    record_words: list[Term] = []
     exclude: list[Term] = []
     naics: list[str] = []
     # Certifications the company holds. Empty means not stated, so nothing is hidden.
@@ -40,7 +42,7 @@ class Profile(BaseModel):
     min_value: float | None = None
     max_value: float | None = None
 
-    @field_validator("keywords", "exclude", "naics", "statuses", "states")
+    @field_validator("keywords", "record_words", "exclude", "naics", "statuses", "states")
     @classmethod
     def tidy(cls, values: list[str]) -> list[str]:
         if len(values) > 60:
@@ -80,7 +82,8 @@ def load(con: sqlite3.Connection) -> dict | None:
     row = con.execute("SELECT data, updated FROM profile WHERE id = 1").fetchone()
     if row is None:
         return None
-    return json.loads(row["data"]) | {"updated": row["updated"]}
+    # Profiles saved by an earlier version have no record words.
+    return {"record_words": []} | json.loads(row["data"]) | {"updated": row["updated"]}
 
 
 def replace(con: sqlite3.Connection, profile: Profile, read: str | None) -> dict:

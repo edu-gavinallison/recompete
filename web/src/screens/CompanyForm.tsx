@@ -6,6 +6,8 @@ import { link } from "../lib/links";
 import { EMPTY, STATES, STATUSES, sameProfile, stateName, statusLabel, useIndustries, withSettings } from "../lib/profile";
 import { getUnsaved, setUnsaved } from "../lib/unsaved";
 import { PickMany } from "../ui/Filters";
+import { Held } from "./Held";
+import { RecordWords } from "./RecordWords";
 
 function useDelayed<T>(value: T, wait: number): T {
   const [settled, setSettled] = useState(value);
@@ -106,8 +108,8 @@ export function CompanyForm(props: {
                 type="button"
                 className="link"
                 onClick={() => {
-                  const { exclude, statuses, states, min_value, max_value } = props.draft?.profile ?? EMPTY;
-                  set({ exclude, statuses, states, min_value, max_value });
+                  const { record_words, exclude, statuses, states, min_value, max_value } = props.draft?.profile ?? EMPTY;
+                  set({ record_words, exclude, statuses, states, min_value, max_value });
                   setSizes((n) => n + 1);
                   setUnclear({ min: false, max: false });
                   setShowKept(false);
@@ -134,6 +136,10 @@ export function CompanyForm(props: {
               onChange={(e) => set({ summary: e.target.value })}
             />
           </label>
+        </Group>
+
+        <Group title="Contracts you hold" note="Contract records often use different words than a website does. Look up your company to see which ones they use for your work.">
+          <Held name={p.name} keywords={p.keywords} recordWords={p.record_words} naics={p.naics} industries={industries ?? {}} onAdd={(changes) => set(changes)} />
         </Group>
 
         <Group
@@ -175,6 +181,19 @@ export function CompanyForm(props: {
               </ul>
             </div>
           )}
+        </Group>
+
+        <Group
+          title="Words contract records use"
+          note="These count only in your industries, because the same words often mean something else in others. The number is how many of the notices and contracts found use each one."
+        >
+          <Words
+            label="Add a word from contract records"
+            values={p.record_words}
+            count={(w) => preview.data?.record_words?.[w]}
+            onChange={(record_words) => set({ record_words })}
+          />
+          <RecordWords profile={p} onAdd={(record_words) => set({ record_words })} />
         </Group>
 
         <Group

@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from recompete import __version__
-from recompete.ai import drafting, providers, reading
-from recompete.matching import links, rules
+from recompete.ai import choosing, drafting, providers, reading
+from recompete.matching import held, links, rules, unused
 from recompete.matching import profile as profiles
 from recompete.sources import SOURCES, Source, SourceError
 from recompete.sources.base import Progress
@@ -44,6 +44,16 @@ class WebsiteRequest(BaseModel):
 
 class DraftRequest(BaseModel):
     text: str = Field(min_length=reading.ENOUGH, max_length=2_000_000)
+    model: str = Field(max_length=200)
+
+
+class HeldRequest(BaseModel):
+    names: list[Annotated[str, Field(max_length=300)]] = Field(min_length=1, max_length=8)
+    keywords: list[profiles.Term] = Field(default_factory=list, max_length=120)
+
+
+class WordsRequest(BaseModel):
+    profile: profiles.Profile
     model: str = Field(max_length=200)
 
 
@@ -314,6 +324,14 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         finally:
             gone.cancel()
 
+    @app.get("/api/holders")
+    def holders(con: Con, name: Annotated[str, Query(max_length=120)] = "") -> list[dict]:
+        return held.holders(con, name)
+
+    @app.post("/api/profile/from-contracts")
+    def from_contracts(request: HeldRequest, con: Con) -> dict:
+        return held.suggest(con, request.names, request.keywords)
+
     @app.post("/api/profile/read-website")
     def read_website(request: WebsiteRequest) -> reading.Reading:
         return reading.read_website(request.address)
@@ -338,6 +356,18 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
             wanted = profiles.Profile.model_validate({"keywords": draft["profile"]["keywords"]})
             draft["profile"]["naics"] = rules.preview(con, wanted)["suggested_naics"]
         return {**draft, "codes_from_records": model.ollama}
+
+    @app.post("/api/profile/words")
+    def choose_words(request: WordsRequest, con: Con) -> dict:
+        """Words to offer. Nothing is saved, and the model sees a word list, not the contracts."""
+        p = request.profile
+        if not p.naics or not p.summary:
+            raise HTTPException(422, "Say what the company does and add an industry first.")
+        model = providers.find(request.model)
+        words = unused.unused(con, p)
+        if not words:
+            return {"read": 0, "words": []}
+        return choosing.choose(model, p, words)
 
     @app.get("/api/ai")
     def ai() -> dict:

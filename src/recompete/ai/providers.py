@@ -5,6 +5,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 
@@ -36,6 +38,9 @@ class Model:
 
 # Price checked against Anthropic's model list, December 2026.
 CLAUDE = Model("claude:claude-opus-5-6", "Claude Opus 5.6", False, 120_000, 4, 20)
+# For choosing from a long list, which a small model does well enough. Its price goes up past
+# 100,000 tokens, and max_chars keeps well below that.
+CLAUDE_SMALL = Model("claude:claude-haiku-5-5", "Claude Haiku 5.5", False, 120_000, 0.1, 0.5)
 
 
 def ollama_address() -> str:
@@ -117,14 +122,16 @@ def available() -> dict:
     claude, local = claude_ready(), ollama_models()
     return {
         "models": [m.public() for m in ([CLAUDE] if claude else []) + local],
+        "choosers": [m.public() for m in ([CLAUDE_SMALL] if claude else []) + local],
         "claude": claude,
         "ollama": bool(local),
     }
 
 
 def find(model_id: str) -> Model:
-    if model_id == CLAUDE.id:
-        return CLAUDE
+    for model in (CLAUDE, CLAUDE_SMALL):
+        if model.id == model_id:
+            return model
     for model in ollama_models():
         if model.id == model_id:
             return model
@@ -155,24 +162,13 @@ def _without_limits(schema):
     return changed
 
 
-def _claude(model: Model, system: str, prompt: str, schema: dict) -> str:
+@contextmanager
+def explained() -> Iterator[None]:
+    """Turn Claude's errors into something the person can act on."""
     import anthropic
 
     try:
-        with anthropic.Anthropic().beta.messages.stream(
-            model=model.id.removeprefix("claude:"),
-            max_tokens=16_000,
-            # If a safety filter declines the request, Anthropic retries on another model.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            system=system,
-            messages=[{"role": "user", "content": prompt}],
-            output_config={
-                "effort": "medium",
-                "format": {"type": "json_schema", "schema": _without_limits(schema)},
-            },
-        ) as stream:
-            message = stream.get_final_message()
+        yield
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
         raise AIError("Claude didn't accept your sign-in or key. Set it up again.") from None
     except anthropic.RateLimitError:
@@ -185,6 +181,29 @@ def _claude(model: Model, system: str, prompt: str, schema: dict) -> str:
         raise AIError("Couldn't reach Claude. Check your internet connection.") from None
     except anthropic.AnthropicError:
         raise AIError("Claude isn't set up on this computer yet.") from None
+
+
+def _claude(model: Model, system: str, prompt: str, schema: dict) -> str:
+    import anthropic
+
+    # If a safety filter declines the request, Anthropic retries on another model. Haiku has none.
+    retries = model != CLAUDE_SMALL
+    with (
+        explained(),
+        anthropic.Anthropic().beta.messages.stream(
+            model=model.id.removeprefix("claude:"),
+            max_tokens=16_000,
+            betas=["server-side-fallback-2026-07-01"] if retries else anthropic.omit,
+            fallbacks="default" if retries else anthropic.omit,
+            system=system,
+            messages=[{"role": "user", "content": prompt}],
+            output_config={
+                "effort": "medium",
+                "format": {"type": "json_schema", "schema": _without_limits(schema)},
+            },
+        ) as stream,
+    ):
+        message = stream.get_final_message()
     if message.stop_reason != "end_turn":
         raise AIError("Claude didn't finish its answer. Try again.")
     return next((b.text for b in reversed(message.content) if b.type == "text"), "")

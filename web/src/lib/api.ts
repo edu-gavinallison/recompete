@@ -163,6 +163,8 @@ export interface Profile {
   name: string;
   summary: string;
   keywords: string[];
+  /** Words contract records use. They count only within the company's industries. */
+  record_words: string[];
   exclude: string[];
   naics: string[];
   statuses: string[];
@@ -186,7 +188,27 @@ export interface Preview {
   notices: Levels;
   contracts: Levels;
   keywords: Record<string, number>;
+  record_words: Record<string, number>;
   suggested_naics: string[];
+}
+
+/** A company in the contract records. */
+export interface Holder {
+  name: string;
+  contracts: number;
+}
+
+/** What a company's own contracts suggest. `yours` counts those contracts. */
+export interface FromContracts {
+  contracts: number;
+  phrases: { phrase: string; yours: number; all: number }[];
+  naics: { code: string; yours: number }[];
+}
+
+/** Words a model picked from contracts in the company's industries. `read` is how many it chose from. */
+export interface Offered {
+  read: number;
+  words: { word: string; means: string; contracts: number }[];
 }
 
 export interface Reading {
@@ -222,6 +244,8 @@ export interface Model {
 
 export interface Models {
   models: Model[];
+  /** Models for picking words from a list, which needs less than writing a draft. */
+  choosers: Model[];
   claude: boolean;
   ollama: boolean;
 }

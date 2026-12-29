@@ -234,6 +234,12 @@ aside h2:not(:first-child) { margin-top: 24px; }
 .words li button { display: grid; place-items: center; width: 26px; height: 28px; padding: 0; border: 0; background: none; color: var(--soft); cursor: pointer; }
 .words li button:hover { color: var(--soon); }
 .words svg { width: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.held { display: grid; gap: 10px; }
+.offers { display: flex; flex-wrap: wrap; gap: 6px; }
+.offers button { min-height: 30px; padding: 0 10px; border: 1px dashed var(--edge); border-radius: 4px; background: none; color: var(--accent); text-align: left; cursor: pointer; }
+.offers small { color: var(--soft); }
+.offers button:hover { background: var(--sunk); }
+.held .codes li:not(:has(.code)):not(:has(> button:only-child)) { grid-template-columns: minmax(0, 1fr) auto; }
 .industries { display: grid; gap: 10px; align-content: start; }
 .codes { width: 100%; }
 .codes:empty { display: none; }
@@ -317,5 +323,6 @@ code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; back
   .group, .evidence li { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
   .evidence li { gap: 2px; }
   .words li button { width: 36px; height: 40px; }
+  .offers button { min-height: 40px; }
   .checks label { padding: 10px 0; }
 }

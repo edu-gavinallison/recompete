@@ -6,6 +6,7 @@ export const EMPTY: Profile = {
   name: "",
   summary: "",
   keywords: [],
+  record_words: [],
   exclude: [],
   naics: [],
   statuses: [],
@@ -64,6 +65,10 @@ export function withSettings(drafted: Profile, before: Profile | null): { profil
   if (!before) return { profile: drafted, kept: [] };
   const profile = { ...drafted };
   const kept: string[] = [];
+  if (before.record_words.length) {
+    profile.record_words = before.record_words;
+    kept.push(`contract words: ${before.record_words.join(", ")}`);
+  }
   if (before.exclude.length) {
     profile.exclude = before.exclude;
     kept.push(`leave out ${before.exclude.join(", ")}`);
