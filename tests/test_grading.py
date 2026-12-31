@@ -191,3 +191,29 @@ def test_collects_grades_asked_for_just_as_it_stops_waiting(
     monkeypatch.setattr(grading, "finish", click_after_first)
     web.Grader(path)._run()
     assert len(looks) == 2 and not grading.running(con)
+
+
+def test_reads_answers_in_other_shapes():
+    keys = ["a", "b", "c"]
+    said = "Let me grade.\n\n1 ROOF 2026: not its work, 12.\n2 DIG 45: core. Fits 88\n3 LAB: 40"
+    assert grading.read(said, keys) == {"a": 12, "b": 88, "c": 40}
+    assert grading.read("5\n90\n33", keys) == {"a": 5, "b": 90, "c": 33}
+    # One too many, so nobody can tell which grade belongs to which contract.
+    assert grading.read("5\n90\n33\n7", keys) == {}
+    assert grading.read("1 ROOF REPAIR FY 26\n2 no idea\n3 LAB 40", keys) == {}
+
+
+def test_examples_are_sent_and_change_the_grades_that_count(con, records, claude):
+    grading.start(con)
+    grading.finish(con)
+    assert any(g for *_, g in listed(con))
+    asked = claude.sent[0][0]["params"]["messages"][0]["content"]
+    assert "would_bid" not in asked and "would_not_bid" not in asked
+    with con:
+        save(con, COMPANY.model_copy(update={"wanted": ["KIVA MAPPING"], "unwanted": ["PAVING"]}))
+    rules.refresh(con)
+    assert not any(g for *_, g in listed(con))
+    grading.start(con)
+    asked = claude.sent[1][0]["params"]["messages"][0]["content"]
+    assert asked.index("<would_bid>") < asked.index("- KIVA MAPPING") < asked.index("</would_bid>")
+    assert asked.index("<would_not_bid>") < asked.index("- PAVING") < asked.index("<contracts>")

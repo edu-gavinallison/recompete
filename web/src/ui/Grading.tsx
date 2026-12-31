@@ -55,8 +55,8 @@ export function Grading() {
             grades how well the work fits you. The best then come first, also ones your words missed.
           </p>
           <p className="quiet">
-            Sends your company’s description and phrases, and the contracts’ public descriptions, to Anthropic, which
-            normally keeps them for 30 days. Costs {price(state.cents)}. If you change your description or phrases, all of
+            Sends your company’s description, phrases and examples, and the contracts’ public descriptions, to Anthropic, which
+            normally keeps them for 30 days. Costs {price(state.cents)}. If you change any of those, all of
             them need grading again.
           </p>
           <button type="button" className="button primary" disabled={start.isPending} onClick={() => start.mutate()}>

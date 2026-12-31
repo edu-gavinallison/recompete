@@ -146,10 +146,24 @@ def start(con: sqlite3.Connection) -> None:
         )
 
 
+PLAIN = re.compile(r"^\s*(\d{1,3})[ .:]+(\d{1,3})\s*$", re.M)
+# "4 Roof repair: not its work, 12." About one answer in a hundred comes like this.
+SAID = re.compile(
+    r"^\s*(\d{1,3})[ .:)]+\S.*?(?:[:,.;=]|\bfits|\bgrade|\bscore)\s+(\d{1,3})\.?\s*$", re.M | re.I
+)
+
+
 def read(answer: str, keys: list[str]) -> dict[str, int]:
     """The grades in an answer. Lines that aren't a listed number and a grade are ignored."""
+    lines = answer.split()
+    if len(lines) == len(keys) and all(x.isdecimal() for x in lines):
+        pairs = [(str(n), x) for n, x in enumerate(lines, 1)]  # grades alone, one for each
+    else:
+        pairs = PLAIN.findall(answer)
+        if len(pairs) < len(keys) / 2:
+            pairs = SAID.findall(answer) or pairs
     found = {}
-    for number, grade in re.findall(r"^\s*(\d{1,3})[ .:]+(\d{1,3})\s*$", answer, re.M):
+    for number, grade in pairs:
         if 1 <= int(number) <= len(keys) and int(grade) <= 100:
             found[keys[int(number) - 1]] = int(grade)
     return found

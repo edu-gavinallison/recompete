@@ -8,6 +8,8 @@ export const EMPTY: Profile = {
   keywords: [],
   record_words: [],
   exclude: [],
+  wanted: [],
+  unwanted: [],
   naics: [],
   statuses: [],
   states: [],
@@ -72,6 +74,11 @@ export function withSettings(drafted: Profile, before: Profile | null): { profil
   if (before.exclude.length) {
     profile.exclude = before.exclude;
     kept.push(`leave out ${before.exclude.join(", ")}`);
+  }
+  if (before.wanted.length || before.unwanted.length) {
+    profile.wanted = before.wanted;
+    profile.unwanted = before.unwanted;
+    kept.push("your examples of contracts");
   }
   if (before.statuses.length) {
     const added = before.statuses.includes("large") ? [] : drafted.statuses;

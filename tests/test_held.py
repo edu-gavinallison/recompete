@@ -68,7 +68,12 @@ def test_phrases_already_chosen_are_not_suggested(con, records):
 
 
 def test_a_company_without_contracts_gets_nothing(con, records):
-    assert held.suggest(con, ["NOBODY"]) == {"contracts": 0, "phrases": [], "naics": []}
+    assert held.suggest(con, ["NOBODY"]) == {
+        "contracts": 0,
+        "phrases": [],
+        "naics": [],
+        "examples": [],
+    }
 
 
 def test_over_the_api(path, records):
@@ -79,3 +84,22 @@ def test_over_the_api(path, records):
         assert client.post("/api/profile/from-contracts", json=body).json()["phrases"]
         assert client.get("/api/profile").json() is None  # suggesting saves nothing
         assert client.post("/api/profile/from-contracts", json={"names": []}).status_code == 422
+
+
+def test_examples_are_the_newest_without_repeats(con, load):
+    def won(n, text, start):
+        return make_contract(n, description=text, incumbent="HARBOR LLC", start_date=start)
+
+    load(
+        [
+            won("a", "MUSEUM ROOF REPAIR PHASE ONE", "2024-01-01"),
+            won("b", "MUSEUM ROOF REPAIR PHASE TWO", "2025-01-01"),
+            won("c", "NURSE STAFFING", "2023-01-01"),
+        ]
+    )
+    examples = held.suggest(con, ["HARBOR LLC"])["examples"]
+    assert [e.split(" | ")[0] for e in examples] == [
+        "MUSEUM ROOF REPAIR PHASE TWO",
+        "NURSE STAFFING",
+    ]
+    assert not any("HARBOR" in e for e in examples)

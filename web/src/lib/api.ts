@@ -168,6 +168,9 @@ export interface Profile {
   /** Words contract records use. They count only within the company's industries. */
   record_words: string[];
   exclude: string[];
+  /** What contracts it won or would bid on are for, and ones it wouldn't. AI reads them when it grades. */
+  wanted: string[];
+  unwanted: string[];
   naics: string[];
   statuses: string[];
   states: string[];
@@ -205,6 +208,21 @@ export interface FromContracts {
   contracts: number;
   phrases: { phrase: string; yours: number; all: number }[];
   naics: { code: string; yours: number }[];
+  /** What the newest ones are for, to use as examples. */
+  examples: string[];
+}
+
+/** A real contract to ask about. */
+export interface Question {
+  id: string;
+  /** What it is for, as it is kept when the answer is yes or no. */
+  work: string;
+  description: string;
+  agency: string;
+  naics: string;
+  industry: string;
+  /** The profile doesn't find it. */
+  outside: boolean;
 }
 
 /** Where grading stands. */

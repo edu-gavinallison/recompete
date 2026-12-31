@@ -7,6 +7,7 @@ import { EMPTY, STATES, STATUSES, sameProfile, stateName, statusLabel, useIndust
 import { getUnsaved, setUnsaved } from "../lib/unsaved";
 import { PickMany } from "../ui/Filters";
 import { Held } from "./Held";
+import { Questions } from "./Questions";
 import { RecordWords } from "./RecordWords";
 
 function useDelayed<T>(value: T, wait: number): T {
@@ -37,6 +38,8 @@ export function CompanyForm(props: {
   const [p, setP] = useState<Profile>(first);
   // The saved version these edits started from. Another window can save a newer one.
   const [base, setBase] = useState(() => (getUnsaved() ?? { base: props.saved }).base);
+  // A new draft leaves gaps, so ask about them without waiting for a click.
+  const [fresh] = useState(() => props.draft !== null && getUnsaved()?.draft !== props.draft);
   const [showKept, setShowKept] = useState(kept.length > 0);
   const set = (changes: Partial<Profile>) => setP({ ...p, ...changes });
   const settled = useDelayed(p, 350);
@@ -108,8 +111,8 @@ export function CompanyForm(props: {
                 type="button"
                 className="link"
                 onClick={() => {
-                  const { record_words, exclude, statuses, states, min_value, max_value } = props.draft?.profile ?? EMPTY;
-                  set({ record_words, exclude, statuses, states, min_value, max_value });
+                  const { record_words, exclude, wanted, unwanted, statuses, states, min_value, max_value } = props.draft?.profile ?? EMPTY;
+                  set({ record_words, exclude, wanted, unwanted, statuses, states, min_value, max_value });
                   setSizes((n) => n + 1);
                   setUnclear({ min: false, max: false });
                   setShowKept(false);
@@ -139,7 +142,7 @@ export function CompanyForm(props: {
         </Group>
 
         <Group title="Contracts you hold" note="Contract records often use different words than a website does. Look up your company to see which ones they use for your work.">
-          <Held name={p.name} keywords={p.keywords} recordWords={p.record_words} naics={p.naics} industries={industries ?? {}} onAdd={(changes) => set(changes)} />
+          <Held name={p.name} keywords={p.keywords} recordWords={p.record_words} naics={p.naics} wanted={p.wanted} industries={industries ?? {}} looking={fresh} onAdd={(changes) => set(changes)} />
         </Group>
 
         <Group
@@ -181,6 +184,13 @@ export function CompanyForm(props: {
               </ul>
             </div>
           )}
+        </Group>
+
+        <Group
+          title="Would you bid on these?"
+          note="A website often leaves work out, so these are real contracts that might fit. Your answers are used when AI grades contracts, and a yes can point to an industry to add. Skip any you like."
+        >
+          <Questions profile={p} industries={industries ?? {}} asking={fresh} onChange={(changes) => set(changes)} />
         </Group>
 
         <Group

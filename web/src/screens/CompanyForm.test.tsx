@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Profile, SavedProfile } from "../lib/api";
@@ -145,6 +145,7 @@ test("phrases from the company's own contracts are added only when chosen", asyn
         { phrase: "oregon", yours: 1, all: 30 },
       ],
       naics: [{ code: "238160", yours: 4 }],
+      examples: [],
     }),
     "POST /api/profile/preview": () => new Promise(() => {}),
     "PUT /api/profile": ({ body: { updated: _, ...profile } }) => store(profile),
@@ -188,4 +189,50 @@ test("words a model picks are added only when chosen", async () => {
   await userEvent.click(save());
   await waitFor(() => expect(stored.record_words).toEqual(["tier 2"]));
   expect(screen.getByRole("button", { name: "Add itsm" })).toBeTruthy();
+});
+
+test("answers become examples, and a yes can add its industry", async () => {
+  const ask = (id: string, outside: boolean) => ({ id, work: `${id} | category: A | industry: B`, description: id, agency: "", naics: "238160", industry: "B", outside });
+  const more = server({
+    "GET /api/profile": () => stored,
+    "GET /api/industries": () => ({ "238160": "Roofing Contractors" }),
+    "POST /api/profile/preview": () => new Promise(() => {}),
+    "POST /api/profile/questions": ({ body }) => (body.asked.length ? [] : [ask("NURSES", false), ask("ROOFS", true), ask("BOATS", false)]),
+    "PUT /api/profile": ({ body: { updated: _, ...profile } }) => store(profile),
+  });
+  await open();
+  await userEvent.click(await screen.findByRole("button", { name: "Ask me" }));
+  const about = async (what: string) => within(await screen.findByRole("group", { name: `Would you bid on ${what}` }));
+  await userEvent.click((await about("NURSES")).getByRole("button", { name: "No" }));
+  expect(screen.queryByRole("button", { name: /Add it to find/ })).toBeNull();
+  await userEvent.click((await about("ROOFS")).getByRole("button", { name: "Yes" }));
+  await userEvent.click(screen.getByRole("button", { name: /Add it to find/ }));
+  await userEvent.click((await about("BOATS")).getByRole("button", { name: "Yes" }));
+  await userEvent.click((await about("BOATS")).getByRole("button", { name: "Not sure" }));
+  await userEvent.click(screen.getByRole("button", { name: "Ask more" }));
+  expect(await screen.findByText("Nothing left to ask about.")).toBeTruthy();
+  expect(more.filter((r) => r.path === "/api/profile/questions").at(-1)?.body.asked).toHaveLength(3);
+  await userEvent.click(save());
+  await waitFor(() =>
+    expect(stored).toMatchObject({
+      wanted: ["ROOFS | category: A | industry: B"],
+      unwanted: ["NURSES | category: A | industry: B"],
+      naics: ["238160"],
+    }),
+  );
+});
+
+test("contracts a company holds can be used as examples", async () => {
+  await open();
+  server({
+    "GET /api/holders": () => [{ name: "HARBOR LLC", contracts: 2 }],
+    "POST /api/profile/from-contracts": () => ({ contracts: 2, phrases: [], naics: [], examples: ["DESKS | category: A", "PHONES | category: A"] }),
+    "POST /api/profile/preview": () => new Promise(() => {}),
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Find our contracts" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Use HARBOR LLC" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Use 2 of yours as examples" }));
+  await userEvent.click(screen.getByText("2 examples of work you would bid on"));
+  await userEvent.click(screen.getByRole("button", { name: "Remove DESKS" }));
+  expect(screen.getByText("1 example of work you would bid on")).toBeTruthy();
 });

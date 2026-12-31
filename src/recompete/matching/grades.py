@@ -23,7 +23,23 @@ def _short(text: str) -> str:
 
 
 def about(p: Profile) -> str:
-    return f"<company>\n{p.summary}\nWork it names: {', '.join(p.keywords)}\n</company>"
+    """The company, with examples if it gave any. A website often leaves out work it does."""
+    said = f"<company>\n{p.summary}\nWork it names: {', '.join(p.keywords)}\n</company>"
+    if p.wanted:
+        said += (
+            "\n\n<would_bid>\nThese are contracts the company won earlier or would bid on. They "
+            "show the work it really does, which its description may leave out. It may also want "
+            "work that isn't shown here.\n"
+            + "\n".join(f"- {w}" for w in p.wanted)
+            + "\n</would_bid>"
+        )
+    if p.unwanted:
+        said += (
+            "\n\n<would_not_bid>\nThe company said it would not bid on these.\n"
+            + "\n".join(f"- {w}" for w in p.unwanted)
+            + "\n</would_not_bid>"
+        )
+    return said
 
 
 def company(p: Profile) -> str:

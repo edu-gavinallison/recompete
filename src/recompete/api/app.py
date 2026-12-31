@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from recompete import __version__
 from recompete.ai import choosing, drafting, grading, providers, reading
-from recompete.matching import held, links, rules, unused
+from recompete.matching import asking, held, links, rules, unused
 from recompete.matching import profile as profiles
 from recompete.sources import SOURCES, Source, SourceError
 from recompete.sources.base import Progress
@@ -56,6 +56,11 @@ class HeldRequest(BaseModel):
 class WordsRequest(BaseModel):
     profile: profiles.Profile
     model: str = Field(max_length=200)
+
+
+class QuestionsRequest(BaseModel):
+    profile: profiles.Profile
+    asked: list[profiles.Example] = Field(default_factory=list, max_length=200)
 
 
 class ProfileUpdate(profiles.Profile):
@@ -388,6 +393,10 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     @app.post("/api/profile/from-contracts")
     def from_contracts(request: HeldRequest, con: Con) -> dict:
         return held.suggest(con, request.names, request.keywords)
+
+    @app.post("/api/profile/questions")
+    def questions(request: QuestionsRequest, con: Con) -> list[dict]:
+        return asking.questions(con, request.profile, request.asked)
 
     @app.post("/api/profile/read-website")
     def read_website(request: WebsiteRequest) -> reading.Reading:

@@ -102,7 +102,13 @@ yourself. You review the draft before it's used and can change it at any time.
 
 If you already hold government contracts, **Find our contracts** suggests phrases
 and industries from them. Contract records often use different words than a
-company's website does. You choose which ones to add.
+company's website does. You choose which ones to add. You can also use those
+contracts as examples for AI to grade by.
+
+A website often leaves work out, so the form also asks **Would you bid on these?**
+about a few real contracts, no AI needed. Most fit by industry alone. Others are
+in industries you haven't listed, but where companies that do your work also hold
+contracts. If you say yes to one of those, you can add its industry.
 
 If you don't, or they aren't enough, **Look for words** gathers the words used by
 contracts in your industries and has an AI model pick the ones that mean your
@@ -117,7 +123,8 @@ Matching uses plain rules, and every record says why it fits:
   record with no industry.
 
 If you like, **Grade with AI** on the Recompetes screen has Claude read what each
-contract that fits is for and grade the work from 0 to 100. The grade then decides
+contract that fits is for and grade the work from 0 to 100. It compares them with
+your examples and answers, if you gave any. The grade then decides
 the level (strong from 70, good from 50) and the order. New and changed contracts
 keep the level the rules gave them until you grade again.
 
@@ -208,8 +215,8 @@ own. Only this computer can open it. It connects to other computers when you:
   above.
 - **Look for words:** your company's description and phrases, and a list of words
   from contract records, go to the model you picked.
-- **Grade with AI:** your company's description and phrases, and the public
-  descriptions of contracts that fit, go to Anthropic.
+- **Grade with AI:** your company's description, phrases and examples, and the
+  public descriptions of contracts that fit, go to Anthropic.
 
 Your company and the data are in `recompete.db`, which isn't encrypted. The
 notices include the names, email addresses and phone numbers that agencies

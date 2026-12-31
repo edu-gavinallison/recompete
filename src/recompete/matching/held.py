@@ -15,6 +15,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 
+from recompete.matching import grades
 from recompete.matching.rules import wording
 from recompete.store.queries import phrase
 
@@ -25,6 +26,8 @@ COMMON = 600  # contracts. A phrase in this many says little about one company.
 USED_ELSEWHERE = 4  # other contracts a phrase has to appear in
 SAME_WORK = 3  # times likelier than usual that those are in the company's own industries
 ENOUGH = 50  # times likelier than usual to be this company's, after which more doesn't count
+MOST_EXAMPLES = 20
+REPEAT = 0.5  # share of words two descriptions have in common before one repeats the other
 SEEN = 0.4  # what a contract is still worth once a phrase explains it
 
 
@@ -97,14 +100,28 @@ def _phrases(description: str, own_name: set[str]) -> set[str]:
     return found
 
 
+def _examples(rows: list[sqlite3.Row]) -> list[str]:
+    """What the newest contracts are for, without the ones that repeat another."""
+    seen: list[set[str]] = []
+    found = []
+    for r in sorted(rows, key=lambda r: (r["start_date"], r["id"]), reverse=True):
+        words = set(re.findall(r"[a-z0-9]{3,}", r["description"].lower()))
+        if words and not any(len(words & s) / len(words | s) >= REPEAT for s in seen):
+            seen.append(words)
+            found.append(grades.work(r)[1])
+    return found[:MOST_EXAMPLES]
+
+
 def suggest(con: sqlite3.Connection, names: Sequence[str], known: Sequence[str] = ()) -> dict:
     """Phrases and codes from the contracts these companies hold, the most telling first."""
     marks = ", ".join("?" * len(names))
     rows = con.execute(
-        f"SELECT id, description, naics FROM contracts WHERE incumbent IN ({marks})", list(names)
+        "SELECT id, description, naics, naics_label, psc_label, start_date FROM contracts "
+        f"WHERE incumbent IN ({marks})",
+        list(names),
     ).fetchall()
     if not rows:
-        return {"contracts": 0, "phrases": [], "naics": []}
+        return {"contracts": 0, "phrases": [], "naics": [], "examples": []}
 
     own_name = {w for n in names for w in plain(n).split() if w not in _PAPERWORK}
     using: dict[str, set[str]] = defaultdict(set)
@@ -170,4 +187,5 @@ def suggest(con: sqlite3.Connection, names: Sequence[str], known: Sequence[str] 
         "contracts": len(rows),
         "phrases": chosen,
         "naics": [{"code": code, "yours": n} for code, n in codes.most_common(MOST_CODES)],
+        "examples": _examples(rows),
     }

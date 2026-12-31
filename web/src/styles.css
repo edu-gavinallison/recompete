@@ -257,6 +257,12 @@ aside h2:not(:first-child) { margin-top: 24px; }
 .finds { position: sticky; top: 20px; }
 .found { padding: 0 20px 16px; }
 .found strong { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; margin-right: 2px; }
+.questions { list-style: none; margin: 0; padding: 0; display: grid; }
+.questions li { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.questions li:first-child { padding-top: 0; border-top: 0; }
+.questions small { color: var(--soft); }
+.held summary { cursor: pointer; color: var(--accent); }
+.examples span { overflow-wrap: anywhere; }
 .finds details { font-size: 13px; }
 .finds summary { cursor: pointer; color: var(--accent); }
 .finds details p { margin-top: 8px; }

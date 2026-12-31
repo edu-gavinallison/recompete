@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { type FromContracts, type Holder, get, send } from "../lib/api";
 import { number } from "../lib/format";
+import { MOST_EXAMPLES } from "./Questions";
 
 const contracts = (n: number) => `${number(n)} ${n === 1 ? "contract" : "contracts"}`;
 
@@ -11,11 +12,14 @@ export function Held(props: {
   keywords: string[];
   recordWords: string[];
   naics: string[];
+  wanted: string[];
   industries: Record<string, string>;
-  onAdd: (changes: { record_words?: string[]; naics?: string[] }) => void;
+  /** Look the name up at once, because the profile was just drafted. */
+  looking: boolean;
+  onAdd: (changes: { record_words?: string[]; naics?: string[]; wanted?: string[] }) => void;
 }) {
-  const [asked, setAsked] = useState("");
   const name = props.name.trim();
+  const [asked, setAsked] = useState(props.looking && name.length >= 3 ? name : "");
   const holders = useQuery({
     queryKey: ["holders", asked],
     queryFn: () => get<Holder[]>("/api/holders", new URLSearchParams({ name: asked })),
@@ -29,6 +33,7 @@ export function Held(props: {
   const known = new Set([...props.keywords, ...props.recordWords].map((k) => k.toLowerCase()));
   const phrases = found.data?.phrases.filter((s) => !known.has(s.phrase)) ?? [];
   const codes = found.data?.naics.filter((s) => props.industries[s.code] && !props.naics.includes(s.code)) ?? [];
+  const examples = (found.data?.examples.filter((w) => !props.wanted.includes(w)) ?? []).slice(0, MOST_EXAMPLES - props.wanted.length);
   const current = asked === name;
 
   return (
@@ -77,6 +82,17 @@ export function Held(props: {
       {found.error && <p className="problem">{found.error.message}</p>}
       {current && found.data && (
         <>
+          {examples.length > 0 && (
+            <>
+              <span>Show AI what you win</span>
+              <p className="quiet">When AI grades contracts, it can compare them with ones you’ve won.</p>
+              <div>
+                <button type="button" className="button" onClick={() => props.onAdd({ wanted: [...props.wanted, ...examples] })}>
+                  Use {examples.length} of yours as {examples.length === 1 ? "an example" : "examples"}
+                </button>
+              </div>
+            </>
+          )}
           {phrases.length > 0 && (
             <>
               <span>Phrases from {contracts(found.data.contracts)}</span>
@@ -121,7 +137,7 @@ export function Held(props: {
               </ul>
             </>
           )}
-          {!phrases.length && !codes.length && <p className="quiet">Nothing left to add from these contracts.</p>}
+          {!examples.length && !phrases.length && !codes.length && <p className="quiet">Nothing left to add from these contracts.</p>}
         </>
       )}
     </div>
