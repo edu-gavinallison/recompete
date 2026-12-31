@@ -100,12 +100,33 @@ Tell Recompete what you do and it finds the notices and contracts that fit. Give
 it your website, a PDF or Word file, or a few sentences, or fill in the form
 yourself. You review the draft before it's used and can change it at any time.
 
-Matching uses plain rules, not AI, and every record says why it fits:
+If you already hold government contracts, **Find our contracts** suggests phrases
+and industries from them. Contract records often use different words than a
+company's website does. You choose which ones to add. You can also use those
+contracts as examples for AI to grade by.
+
+A website often leaves work out, so the form also asks **Would you bid on these?**
+about a few real contracts, no AI needed. Most fit by industry alone. Others are
+in industries you haven't listed, but where companies that do your work also hold
+contracts. If you say yes to one of those, you can add its industry.
+
+If you don't, or they aren't enough, **Look for words** gathers the words used by
+contracts in your industries and has an AI model pick the ones that mean your
+work. The model reads the list, not the contracts, and you choose which to add.
+Words from contract records count only within your industries.
+
+Matching uses plain rules, and every record says why it fits:
 
 - **Strong:** your words in the title, and your industry.
 - **Good:** your words in the title, or your industry plus your words in the text.
 - **Possible:** your industry only, or several of your words in the text of a
   record with no industry.
+
+If you like, **Grade with AI** on the Recompetes screen has Claude read what each
+contract that fits is for and grade the work from 0 to 100. It compares them with
+your examples and answers, if you gave any. The grade then decides
+the level (strong from 70, good from 50) and the order. New and changed contracts
+keep the level the rules gave them until you grade again.
 
 A few kinds of work go by several names. "Janitorial" also finds custodial, and
 "trash" finds refuse and solid waste. The full list is in
@@ -157,8 +178,9 @@ as likely.
 
 ## AI, if you want it
 
-Only writing the draft from a website, file or description uses AI. Everything
-else works without it.
+AI is used in three places: writing the draft from a website, file or description,
+picking words from contract records, and grading contracts. Grading needs Claude.
+Everything else works without AI.
 
 - **Ollama:** free, and the text stays on your computer, unless you pick one of
   Ollama's cloud models or run Ollama on another computer. The app says where the
@@ -169,8 +191,8 @@ else works without it.
   The app shows an estimated cost first. Anthropic normally
   keeps the text for 30 days.
 
-Recompete never stores your key, and the model gets no tools. Its answer is
-checked against your text:
+Recompete never stores your key, and the model gets no tools. Words it picks are
+dropped unless they were on the list. A draft is checked against your text:
 
 - **Services:** dropped unless a sentence backs them up.
 - **Certifications:** ticked only if a sentence backs them up. Sentences about
@@ -191,6 +213,10 @@ own. Only this computer can open it. It connects to other computers when you:
 - **Have a website read:** it opens up to 6 pages of the site you give it.
 - **Have a draft written:** the text goes to the model you picked, as described
   above.
+- **Look for words:** your company's description and phrases, and a list of words
+  from contract records, go to the model you picked.
+- **Grade with AI:** your company's description, phrases and examples, and the
+  public descriptions of contracts that fit, go to Anthropic.
 
 Your company and the data are in `recompete.db`, which isn't encrypted. The
 notices include the names, email addresses and phone numbers that agencies

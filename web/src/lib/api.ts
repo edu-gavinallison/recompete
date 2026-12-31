@@ -25,6 +25,8 @@ export type Level = 1 | 2 | 3;
 export interface Fit {
   level: Level | null;
   reasons: { title: string[]; text: string[]; industry: string; place?: string } | null;
+  /** 0 to 100, for contracts AI has graded. It decides the level. */
+  grade?: number | null;
 }
 
 /** Why a notice and a contract are linked. */
@@ -163,7 +165,12 @@ export interface Profile {
   name: string;
   summary: string;
   keywords: string[];
+  /** Words contract records use. They count only within the company's industries. */
+  record_words: string[];
   exclude: string[];
+  /** What contracts it won or would bid on are for, and ones it wouldn't. AI reads them when it grades. */
+  wanted: string[];
+  unwanted: string[];
   naics: string[];
   statuses: string[];
   states: string[];
@@ -186,7 +193,53 @@ export interface Preview {
   notices: Levels;
   contracts: Levels;
   keywords: Record<string, number>;
+  record_words: Record<string, number>;
   suggested_naics: string[];
+}
+
+/** A company in the contract records. */
+export interface Holder {
+  name: string;
+  contracts: number;
+}
+
+/** What a company's own contracts suggest. `yours` counts those contracts. */
+export interface FromContracts {
+  contracts: number;
+  phrases: { phrase: string; yours: number; all: number }[];
+  naics: { code: string; yours: number }[];
+  /** What the newest ones are for, to use as examples. */
+  examples: string[];
+}
+
+/** A real contract to ask about. */
+export interface Question {
+  id: string;
+  /** What it is for, as it is kept when the answer is yes or no. */
+  work: string;
+  description: string;
+  agency: string;
+  naics: string;
+  industry: string;
+  /** The profile doesn't find it. */
+  outside: boolean;
+}
+
+/** Where grading stands. */
+export interface Grades {
+  claude: boolean;
+  running: boolean;
+  problem: string;
+  /** Different work without a grade, and what grading it would cost. */
+  waiting: number;
+  cents: number;
+  graded: number;
+}
+
+/** Words a model picked from contracts in the company's industries. `read` is how many it chose from. */
+export interface Offered {
+  read: number;
+  words: { word: string; means: string; contracts: number }[];
 }
 
 export interface Reading {
@@ -222,6 +275,8 @@ export interface Model {
 
 export interface Models {
   models: Model[];
+  /** Models for picking words from a list, which needs less than writing a draft. */
+  choosers: Model[];
   claude: boolean;
   ollama: boolean;
 }

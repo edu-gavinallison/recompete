@@ -1,5 +1,7 @@
 """Decides which notices and contracts fit a profile, and says why.
 
+These rules use no AI. If you have AI grade contracts, its grade replaces the level (see grades.py).
+
 There is no hidden formula. A record fits because its title uses your words,
 its industry code is yours, or both:
 
@@ -10,6 +12,9 @@ its industry code is yours, or both:
 
 A few kinds of work go by several names, such as janitorial and custodial. Your
 words cover the others too (see synonyms.py).
+
+Words taken from contract records count only in the title, and only when the
+industry is yours. The same words often mean something else in other industries.
 
 Anything you could not bid on is left out first.
 
@@ -27,8 +32,9 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from recompete.matching import grades
 from recompete.matching.places import mentioned_states, stated_places
-from recompete.matching.profile import Profile, load
+from recompete.matching.profile import Profile, _unique, load
 from recompete.matching.synonyms import others
 from recompete.store.db import now
 from recompete.store.queries import phrase
@@ -74,13 +80,14 @@ class Match:
     text: list[str] = field(default_factory=list)
     industry: str = ""
     place: str = ""  # unknown, or the other states its text mentions
+    grade: int | None = None  # from AI, when it has graded the contract
 
     @property
     def row(self) -> tuple:
         reasons = {"title": self.title, "text": self.text, "industry": self.industry}
         if self.place:
             reasons["place"] = self.place
-        return (self.record_id, self.level, len(self.title), json.dumps(reasons))
+        return (self.record_id, self.level, len(self.title), json.dumps(reasons), self.grade)
 
 
 def wording(term: str) -> re.Pattern:
@@ -121,8 +128,12 @@ def _hits(con, table: str, columns: str, terms: list[str]) -> dict[int, list[str
     return found
 
 
+def _ours(code: str, wanted: tuple[str, ...]) -> bool:
+    return bool(wanted) and code.startswith(wanted)
+
+
 def _level(title: list[str], text: list[str], code: str, wanted: tuple[str, ...]) -> int:
-    ours = bool(wanted) and code.startswith(wanted)
+    ours = _ours(code, wanted)
     if title and ours:
         return STRONG
     if title or (ours and text):
@@ -178,6 +189,7 @@ def match_notices(con: sqlite3.Connection, p: Profile, live_only: bool = False) 
     """Closed and awarded notices are matched too, so that every stage can show what fits."""
     title = _found(con, "notices_fts", "title", p.keywords)
     text = _found(con, "notices_fts", "description", p.keywords)
+    record = _hits(con, "notices_fts", "title", p.record_words)
     excluded = _hits(con, "notices_fts", "title", p.exclude)
     wanted = tuple(p.naics)
     matches = []
@@ -189,6 +201,8 @@ def match_notices(con: sqlite3.Connection, p: Profile, live_only: bool = False) 
         if r["rowid"] in excluded or not may_bid(r["set_aside_code"], p.statuses):
             continue
         in_title = title.get(r["rowid"], [])
+        if r["rowid"] in record and _ours(r["naics"], wanted):
+            in_title = _unique([*in_title, *record[r["rowid"]]])
         in_text = [t for t in text.get(r["rowid"], []) if t not in in_title]
         if level := _level(in_title, in_text, r["naics"], wanted):
             ours = r["naics"] if wanted and r["naics"].startswith(wanted) else ""
@@ -203,6 +217,7 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
     title = _found(con, "contracts_fts", "description", p.keywords)
     # Exact words only: "Landscaping Services" is the name of a whole industry.
     text = _hits(con, "contracts_fts", "psc_label naics_label", p.keywords)
+    record = _hits(con, "contracts_fts", "description", p.record_words)
     excluded = _hits(con, "contracts_fts", "description", p.exclude)
     wanted = tuple(p.naics)
     matches = []
@@ -218,6 +233,8 @@ def match_contracts(con: sqlite3.Connection, p: Profile) -> list[Match]:
             if p.max_value is not None and r["amount"] > p.max_value:
                 continue
         in_title = title.get(r["rowid"], [])
+        if r["rowid"] in record and _ours(r["naics"], wanted):
+            in_title = _unique([*in_title, *record[r["rowid"]]])
         in_text = [t for t in text.get(r["rowid"], []) if t not in in_title]
         if level := _level(in_title, in_text, r["naics"], wanted):
             ours = r["naics"] if wanted and r["naics"].startswith(wanted) else ""
@@ -232,13 +249,18 @@ def refresh(con: sqlite3.Connection) -> int:
         matches: list[Match] = []
         if saved:
             profile = Profile.model_validate(saved)
-            matches = match_notices(con, profile) + match_contracts(con, profile)
+            contracts = grades.apply(con, profile, match_contracts(con, profile))
+            matches = match_notices(con, profile) + contracts
         with con:
             con.execute("BEGIN IMMEDIATE")  # nobody can save a profile from here on
             if load(con) != saved:
                 continue  # it was saved while this was matching to the old one
             con.execute("DELETE FROM matches")
-            con.executemany("INSERT INTO matches VALUES (?, ?, ?, ?)", (m.row for m in matches))
+            con.executemany(
+                "INSERT INTO matches (record_id, level, hits, reasons, grade) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (m.row for m in matches),
+            )
         return len(matches)
 
 
@@ -248,7 +270,8 @@ def _uses(keyword: str, words: Counter[str]) -> int:
 
 def preview(con: sqlite3.Connection, p: Profile) -> dict:
     """Counts for a profile that hasn't been saved, plus codes and words worth a look."""
-    notices, contracts = match_notices(con, p, live_only=True), match_contracts(con, p)
+    notices = match_notices(con, p, live_only=True)
+    contracts = grades.apply(con, p, match_contracts(con, p))
     running = {
         id for (id,) in con.execute("SELECT id FROM contracts WHERE end_date >= date('now')")
     }
@@ -265,6 +288,7 @@ def preview(con: sqlite3.Connection, p: Profile) -> dict:
         "notices": levels(notices),
         "contracts": levels(ahead),
         "keywords": {k: _uses(k, words) for k in p.keywords},
+        "record_words": {w: words[w.lower()] for w in p.record_words},
         "suggested_naics": _suggest_codes(con, p, notices, contracts),
     }
 

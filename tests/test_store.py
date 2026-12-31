@@ -187,7 +187,7 @@ def test_unrelated_notices_that_share_a_number_all_show(load, con):
 
 def test_a_search_says_what_fit_is_hiding(load, con):
     load([make_notice("a"), make_notice("b", title="Roof repair")])
-    con.execute("INSERT INTO matches VALUES ('fake-a', 3, 1, '{}')")
+    con.execute("INSERT INTO matches VALUES ('fake-a', 3, 1, '{}', NULL)")
 
     def count(**f):
         found = q.list_notices(con, q.NoticeFilter(**f), "deadline")
@@ -349,7 +349,7 @@ def test_the_home_screen_counts_a_week_ahead(load, con):
     posted = {2: later(-20), 6: later(-2), 8: later(-3), 60: later(-1)}
     load([make_notice(str(d), deadline_utc=later(d), posted=posted[d][:10]) for d in posted])
     with con:
-        con.execute("INSERT INTO matches SELECT id, 3, 1, '{}' FROM notices")
+        con.execute("INSERT INTO matches SELECT id, 3, 1, '{}', NULL FROM notices")
     home = q.overview(con, 2)
     assert (home["open"], home["due_soon"], home["open_new"]) == (4, 2, 3)
 

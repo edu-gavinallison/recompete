@@ -12,6 +12,13 @@ export function whereTextGoes(model: Model): string {
   return "Sends the text to Anthropic, which normally keeps it for 30 days.";
 }
 
+/** What choosing words costs. The list fills whatever the model can read. */
+export function chooserCost(model: Model): string {
+  if (!model.input_price) return "";
+  const cents = ((model.max_chars / 3 + 1500) * model.input_price + 5000 * model.output_price) / 10_000;
+  return cents <= 1 ? " Costs about a cent or less." : ` Costs up to about ${Math.ceil(cents)} cents.`;
+}
+
 /**
  * What a draft costs, or nothing for a model without a price. Roughly four characters to a token,
  * and about 2,500 tokens of answer. The length is null when the text hasn't been read yet.

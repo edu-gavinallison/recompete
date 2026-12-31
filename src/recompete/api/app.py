@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from recompete import __version__
-from recompete.ai import drafting, providers, reading
-from recompete.matching import links, rules
+from recompete.ai import choosing, drafting, grading, providers, reading
+from recompete.matching import asking, held, links, rules, unused
 from recompete.matching import profile as profiles
 from recompete.sources import SOURCES, Source, SourceError
 from recompete.sources.base import Progress
@@ -31,6 +31,7 @@ from recompete.store import db, queries
 
 log = logging.getLogger("recompete")
 MATCH_EVERY = 60  # seconds, during a first download
+GRADES_EVERY = 10  # seconds between looks at whether the grades are in
 
 Many = Annotated[list[str], Query(default_factory=list, max_length=60)]
 Page = Annotated[int, Query(ge=1, le=10_000)]
@@ -45,6 +46,21 @@ class WebsiteRequest(BaseModel):
 class DraftRequest(BaseModel):
     text: str = Field(min_length=reading.ENOUGH, max_length=2_000_000)
     model: str = Field(max_length=200)
+
+
+class HeldRequest(BaseModel):
+    names: list[Annotated[str, Field(max_length=300)]] = Field(min_length=1, max_length=8)
+    keywords: list[profiles.Term] = Field(default_factory=list, max_length=120)
+
+
+class WordsRequest(BaseModel):
+    profile: profiles.Profile
+    model: str = Field(max_length=200)
+
+
+class QuestionsRequest(BaseModel):
+    profile: profiles.Profile
+    asked: list[profiles.Example] = Field(default_factory=list, max_length=200)
 
 
 class ProfileUpdate(profiles.Profile):
@@ -114,6 +130,60 @@ class SyncManager:
             con.close()
 
 
+class Grader:
+    """Waits for the grades of contracts that were sent, also ones sent before a restart."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._lock = threading.Lock()
+        self._waiting = False
+
+    def start(self, con: sqlite3.Connection) -> None:
+        with self._lock:  # two clicks must not pay twice
+            grading.start(con)
+        self.wait()
+
+    def wait(self) -> None:
+        with self._lock:
+            if self._waiting:
+                return
+            self._waiting = True
+        threading.Thread(target=self._run, name="grades", daemon=True).start()
+
+    def _run(self) -> None:
+        con = db.connect(self.path)
+        try:
+            while True:
+                if not self._finished(con):
+                    time.sleep(GRADES_EVERY)
+                    continue
+                with self._lock:  # more may have been sent since
+                    if not grading.running(con):
+                        self._waiting = False
+                        return
+        except BaseException:
+            with self._lock:
+                self._waiting = False
+            raise
+        finally:
+            con.close()
+
+    def _finished(self, con: sqlite3.Connection) -> bool:
+        try:
+            return grading.finish(con)
+        except providers.AIError as err:
+            # The grades stay at Anthropic for weeks, so a lost connection only means a later try.
+            log.warning("Grades: %s", err)
+            if not grading.overdue(con):
+                return False
+            grading.give_up(con, f"The grades never arrived. {err}")
+            return True
+        except Exception:
+            log.exception("Grading failed")
+            grading.give_up(con, "The grades couldn't be read. Try again.")
+            return True
+
+
 def connection(request: Request) -> Iterator[sqlite3.Connection]:
     con = db.connect(request.app.state.path)
     try:
@@ -171,6 +241,8 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
     finally:
         con.close()
     manager = SyncManager(path, sources)
+    grader = Grader(path)
+    grader.wait()
     # Links from an earlier version are out of date or missing. Making them takes seconds.
     threading.Thread(target=links.fill, args=(path,), name="links", daemon=True).start()
 
@@ -314,6 +386,18 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
         finally:
             gone.cancel()
 
+    @app.get("/api/holders")
+    def holders(con: Con, name: Annotated[str, Query(max_length=120)] = "") -> list[dict]:
+        return held.holders(con, name)
+
+    @app.post("/api/profile/from-contracts")
+    def from_contracts(request: HeldRequest, con: Con) -> dict:
+        return held.suggest(con, request.names, request.keywords)
+
+    @app.post("/api/profile/questions")
+    def questions(request: QuestionsRequest, con: Con) -> list[dict]:
+        return asking.questions(con, request.profile, request.asked)
+
     @app.post("/api/profile/read-website")
     def read_website(request: WebsiteRequest) -> reading.Reading:
         return reading.read_website(request.address)
@@ -338,6 +422,28 @@ def create_app(path: Path | None = None, sources: dict[str, Source] | None = Non
             wanted = profiles.Profile.model_validate({"keywords": draft["profile"]["keywords"]})
             draft["profile"]["naics"] = rules.preview(con, wanted)["suggested_naics"]
         return {**draft, "codes_from_records": model.ollama}
+
+    @app.post("/api/profile/words")
+    def choose_words(request: WordsRequest, con: Con) -> dict:
+        """Words to offer. Nothing is saved, and the model sees a word list, not the contracts."""
+        p = request.profile
+        if not p.naics or not p.summary:
+            raise HTTPException(422, "Say what the company does and add an industry first.")
+        model = providers.find(request.model)
+        words = unused.unused(con, p)
+        if not words:
+            return {"read": 0, "words": []}
+        return choosing.choose(model, p, words)
+
+    @app.get("/api/grading")
+    def grading_state(con: Con) -> dict:
+        return grading.state(con, providers.claude_ready())
+
+    @app.post("/api/grading", status_code=202)
+    def grade(con: Con) -> dict:
+        """Sends contracts that fit to Claude, which costs money. Only when the person clicks."""
+        grader.start(con)
+        return grading.state(con, True)
 
     @app.get("/api/ai")
     def ai() -> dict:

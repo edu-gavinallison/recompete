@@ -163,7 +163,7 @@ def test_a_refusal_is_reported_at_once():
         return httpx.Response(403)
 
     with pytest.raises(SourceError, match="HTTP 403"):
-        fetch(refuse, days_back=0, days_ahead=1)
+        fetch(refuse, days_back=0, days_ahead=0)  # one day, so one request
     assert len(asked) == 1
 
 
